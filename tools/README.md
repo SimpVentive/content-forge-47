@@ -69,6 +69,7 @@ Needs `THROWAWAY_WORKER_PASS` set to the pass currently on the throwaway functio
 
     python tools/test_make_module_join.py     one, two and three piece joins, and the audit and label on one piece
     python tools/test_normalise_fill.py       edges uncovered by the face warp are filled, not streaked
+    python tools/test_cache_atomic.py         cached files are written atomically; a truncated piece is rejected and made again; a .tmp file is never uploaded
 
 ## Known limitations
 

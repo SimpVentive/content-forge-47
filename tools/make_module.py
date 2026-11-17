@@ -24,6 +24,8 @@ import numpy as np
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision
 
+import cache_check as cc  # atomic writes and checks for cached files (tools/cache_check.py)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TRAINERS = ROOT / "trainers"
 ENV = ROOT / ".env"
@@ -111,7 +113,8 @@ def ffmpeg(*args):
 
 
 def cut_audio(src, start, end, dst):
-    ffmpeg("-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(src), "-c:a", "libmp3lame", "-b:a", "128k", str(dst))
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp3", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(src),
+                     "-c:a", "libmp3lame", "-b:a", "128k")
 
 
 def read_frames(path, step=1, size=(620, 930)):
@@ -279,15 +282,16 @@ def make_base_piece(clip, offset, length, dst):
     for k, (start, dur, rev) in enumerate(virtual_segments(offset, length, clip_len)):
         part = work_dir / f"{dst.stem}.seg{k}.mp4"
         vf = ["-vf", "reverse"] if rev else []
-        ffmpeg("-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(clip), *vf, "-an",
-               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", str(part))
+        cc.atomic_ffmpeg(ffmpeg, part, "mp4", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(clip), *vf, "-an",
+                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18")
         parts.append(part)
     if len(parts) == 1:
-        shutil.copy(parts[0], dst)
+        cc.atomic_copy(parts[0], dst)
         return
     lst = work_dir / f"{dst.stem}.txt"
     lst.write_text("\n".join(f"file '{p.as_posix()}'" for p in parts), "utf8")
-    ffmpeg("-f", "concat", "-safe", "0", "-i", str(lst), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", str(dst))
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-f", "concat", "-safe", "0", "-i", str(lst),
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18")
 
 
 # ---------- LatentSync ----------
@@ -453,8 +457,8 @@ def normalise_piece(src, dst, track_smooth, ref, fill=(0.0, 0.0, 0.0)):
     cap.release()
     if writer is not None:
         writer.release()
-    ffmpeg("-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-           "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest", str(dst))
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest")
     tmp.unlink(missing_ok=True)
 
 
@@ -509,8 +513,8 @@ def read_frame_at(path, index):
 
 def trim_piece(src, start_s, end_s, dst):
     """Keep video and audio from start_s to end_s (seconds), so they stay in step."""
-    ffmpeg("-i", str(src), "-ss", f"{start_s:.4f}", "-to", f"{end_s:.4f}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-           "-crf", "18", "-c:a", "aac", "-b:a", "192k", str(dst))
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(src), "-ss", f"{start_s:.4f}", "-to", f"{end_s:.4f}",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k")
 
 
 JOIN_SEARCH = 4   # frames: how far a join may move at either side (a pause is never longer than this in the audio)
@@ -541,7 +545,7 @@ def assemble_pieces(norm_files, join_plan, joined_tmp):
     One piece has no join. It is re-encoded with the same settings, because ffmpeg rejects an empty filter graph."""
     out_args = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k"]
     if len(norm_files) == 1:
-        ffmpeg("-i", str(norm_files[0]), *out_args, str(joined_tmp))
+        cc.atomic_ffmpeg(ffmpeg, joined_tmp, "mp4", "-i", str(norm_files[0]), *out_args)
         return []
     lengths_out = [media_duration(p) for p in norm_files]
     inputs = []
@@ -558,7 +562,8 @@ def assemble_pieces(norm_files, join_plan, joined_tmp):
         filters.append(f"{chain_a}[{k}:a]acrossfade=d={fade:.4f}{oa}")
         chain_v, chain_a = ov, oa
         S = offset
-    ffmpeg(*inputs, "-filter_complex", ";".join(filters), "-map", chain_v, "-map", chain_a, *out_args, str(joined_tmp))
+    cc.atomic_ffmpeg(ffmpeg, joined_tmp, "mp4", *inputs, "-filter_complex", ";".join(filters),
+                     "-map", chain_v, "-map", chain_a, *out_args)
     return join_centres
 
 
@@ -598,13 +603,14 @@ def main():
     tts_key = sha(script, voice["voice_id"], voice["settings"], voice.get("model_id", ELEVEN_MODEL))
     narration = work / f"narration-{tts_key}.mp3"
     align_path = work / f"narration-{tts_key}.json"
-    if narration.exists() and align_path.exists():
+    # A cached narration is reused only if both files are complete. A file that fails the check is deleted and made again.
+    if cc.reuse_cached(FF, narration, "audio") and cc.reuse_cached(FF, align_path, "json"):
         alignment = json.loads(align_path.read_text("utf8"))
         report["elevenlabs"]["cached"] = True
     else:
         audio, alignment = eleven_tts(script, voice, el_key)
-        narration.write_bytes(audio)
-        align_path.write_text(json.dumps(alignment), "utf8")
+        cc.atomic_write_bytes(narration, audio)
+        cc.atomic_write_bytes(align_path, json.dumps(alignment).encode("utf8"))
         report["elevenlabs"]["cached"] = False
     report["elevenlabs"]["characters"] = len(script)
     report["times_s"]["narration"] = round(time.time() - t0, 1)
@@ -652,7 +658,7 @@ def main():
         v_path = work / f"base-{key}.mp4"
         info = {"piece": i, "start_s": round(s, 2), "end_s": round(e, 2), "length_s": round(length, 2),
                 "clip": clip.name, "clip_start_s": round(start, 2), "clip_repeated_for_consecutive_pieces": plan["repeat_warning"]}
-        if synced.exists():
+        if cc.reuse_cached(FF, synced, "piece", expected_s=length):
             info.update({"cached": True, "cost_usd": 0.0, "seconds_taken": 0.0})
         else:
             a_path = work / f"audio-{key}.mp3"
@@ -667,7 +673,7 @@ def main():
             if not url:
                 raise RuntimeError("no video in the response")
             with urllib.request.urlopen(url, timeout=900) as resp:
-                synced.write_bytes(resp.read())
+                cc.atomic_write_bytes(synced, resp.read())
             took = time.time() - t1
             info.update({"cached": False, "cost_usd": clip_cost(length), "seconds_taken": round(took, 1)})
         info["file"] = synced.name
@@ -692,7 +698,7 @@ def main():
     if failures:
         report["status"] = "stopped: " + str(len(failures)) + " piece(s) failed; re-run to retry them"
         report["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        (out_dir / "run_report.json").write_text(json.dumps(report, indent=1), "utf8")
+        cc.atomic_write_bytes(out_dir / "run_report.json", json.dumps(report, indent=1).encode("utf8"))
         print(json.dumps({"status": report["status"], "cost_usd": report["costs"]["latentsync_usd"]}, indent=1), flush=True)
         sys.exit(1)
     piece_files = [results[i][1] for i in range(n)]
@@ -708,7 +714,7 @@ def main():
     for i, pf in enumerate(piece_files):
         # The key includes the fill version, so normalised pieces made with the old edge copying are not reused.
         nf = work / f"norm-{pf.stem}-{sha(list(ref), 'bgfill-v2')}.mp4"
-        if not nf.exists():
+        if not cc.reuse_cached(FF, nf, "video", expected_s=media_duration(pf)):
             normalise_piece(pf, nf, tracks[i], ref, fill=background_colour(pf))
         norm_files.append(nf)
     print(f"Normalised {len(norm_files)} pieces to face centre ({ref[0]:.0f}, {ref[1]:.0f}), face height {ref[2]:.0f} px", flush=True)
@@ -733,7 +739,7 @@ def main():
     trimmed = []
     for k, (a, b) in enumerate(trims):
         dst = work / f"trim-{norm_files[k].stem}-{a}-{b}.mp4"
-        if not dst.exists():
+        if not cc.reuse_cached(FF, dst, "video", expected_s=(b - a) / 25.0):
             trim_piece(norm_files[k], a / 25.0, b / 25.0, dst)
         trimmed.append(dst)
     norm_files = trimmed
@@ -741,8 +747,8 @@ def main():
     joined_tmp = work / f"joined-{sha([p.name for p in norm_files], [j['mode'] for j in join_plan])}.mp4"
     join_centres = assemble_pieces(norm_files, join_plan, joined_tmp)
     # The "AI-generated" label is burned into the final video itself, not only the proof copy.
-    ffmpeg("-i", str(joined_tmp), "-vf", LABEL_FILTER, "-c:a", "copy", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-           "-crf", "18", str(out_path))
+    cc.atomic_ffmpeg(ffmpeg, out_path, "mp4", "-i", str(joined_tmp), "-vf", LABEL_FILTER, "-c:a", "copy",
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18")
 
     # 7. Checks: raw change at every frame, flags above 3x the median, ghosting, and a contact sheet per join.
     sys.path.insert(0, str(ROOT / "tools"))
@@ -751,7 +757,7 @@ def main():
     audit = join_audit.audit(out_path, join_centres, sheets, tag=args.trainer)
     video_s = media_duration(out_path)
     audio_only = work / f"check-audio-{sha(out_path.name, str(out_path.stat().st_size))}.wav"
-    ffmpeg("-i", str(out_path), "-vn", "-ac", "1", "-ar", "16000", str(audio_only))
+    cc.atomic_ffmpeg(ffmpeg, audio_only, "wav", "-i", str(out_path), "-vn", "-ac", "1", "-ar", "16000")
     audio_s = media_duration(audio_only)
     report["join_plan"] = join_plan
     report["checks"] = {
@@ -771,9 +777,9 @@ def main():
 
     # 7. Proof copy: the same labelled video, kept beside the final for review.
     proof = out_path.with_name(out_path.stem + "-proof.mp4")
-    shutil.copy(out_path, proof)
+    cc.atomic_copy(out_path, proof)
     report["outputs"] = {"video": str(out_path), "proof": str(proof)}
-    (out_dir / "run_report.json").write_text(json.dumps(report, indent=1), "utf8")
+    cc.atomic_write_bytes(out_dir / "run_report.json", json.dumps(report, indent=1).encode("utf8"))
     print(json.dumps({"status": report["status"], "video": str(out_path), "proof": str(proof),
                       "cost_usd": report["costs"]["total_usd"], "joins": len(report["checks"]["joins"]),
                       "spike_frames_over_3x": len(report["checks"]["spike_frames_over_3x"]), "faces_flagged": report["checks"]["faces_flagged"]}, indent=1), flush=True)
