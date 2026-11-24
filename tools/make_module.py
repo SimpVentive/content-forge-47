@@ -15,7 +15,7 @@ Keys are read from .env (ELEVENLABS_API_KEY, fal_key). They are never printed, l
 Each provider call is made once. A failed piece is retried once, only after a network error. A failed piece never
 restarts the module. Finished pieces are cached: a re-run with the same text and clips costs nothing for them.
 """
-import argparse, base64, concurrent.futures as cf, hashlib, json, os, pathlib, re, shutil, subprocess, sys, time, urllib.error, urllib.request
+import argparse, base64, concurrent.futures as cf, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, time, urllib.error, urllib.request, wave
 
 import cv2
 import fal_client
@@ -113,8 +113,9 @@ def ffmpeg(*args):
 
 
 def cut_audio(src, start, end, dst):
-    cc.atomic_ffmpeg(ffmpeg, dst, "mp3", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(src),
-                     "-c:a", "libmp3lame", "-b:a", "128k")
+    # WAV (16-bit, 44.1 kHz): lossless, so the voice is only encoded once, at the end. Written atomically.
+    cc.atomic_ffmpeg(ffmpeg, dst, "wav", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(src),
+                     "-c:a", "pcm_s16le", "-ar", "44100")
 
 
 def read_frames(path, step=1, size=(620, 930)):
@@ -141,17 +142,63 @@ def frame_at(clip, seconds):
 
 
 # ---------- ElevenLabs ----------
+DEFAULT_OUTPUT_FORMAT = "mp3_44100_128"
+
+
+def eleven_output_format():
+    """The ElevenLabs output format: ELEVEN_OUTPUT_FORMAT, default mp3_44100_128. Only mp3_<rate>_<bitrate> and pcm_<rate>."""
+    fmt = (os.environ.get("ELEVEN_OUTPUT_FORMAT") or DEFAULT_OUTPUT_FORMAT).strip()
+    if not re.fullmatch(r"(mp3_\d+_\d+|pcm_\d+)", fmt):
+        sys.exit(f"Unsupported ELEVEN_OUTPUT_FORMAT {fmt!r}. Use mp3_<rate>_<bitrate> or pcm_<rate>.")
+    return fmt
+
+
+def is_pcm(fmt):
+    return fmt.startswith("pcm_")
+
+
+def narration_ext(fmt):
+    """The file name extension of the narration: .wav for raw PCM (wrapped as WAV), .mp3 otherwise."""
+    return ".wav" if is_pcm(fmt) else ".mp3"
+
+
+def narration_key(script, voice, fmt):
+    """The cache key of the narration. The default format is not part of the key, so narrations made before the
+    setting existed are still reused. Any other format is part of the key, so a format change makes a new narration."""
+    parts = [script, voice["voice_id"], voice["settings"], voice.get("model_id", ELEVEN_MODEL)]
+    if fmt != DEFAULT_OUTPUT_FORMAT:
+        parts.append(fmt)
+    return sha(*parts)
+
+
+def pcm_to_wav(raw, rate):
+    """Wraps raw 16-bit mono PCM in a WAV container. ElevenLabs returns pcm_<rate> as bare samples, with no header."""
+    if len(raw) % 2:
+        raw = raw[:-1]  # a whole number of 16-bit samples
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(raw)
+    return buf.getvalue()
+
+
 def eleven_tts(text, voice, key):
+    """Narration from ElevenLabs with timestamps. Returns (audio bytes, alignment). PCM is returned as WAV."""
+    fmt = eleven_output_format()
     body = {"text": text, "model_id": voice.get("model_id", ELEVEN_MODEL), "voice_settings": voice["settings"]}
     req = urllib.request.Request(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice['voice_id']}/with-timestamps?output_format=mp3_44100_128",
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice['voice_id']}/with-timestamps?output_format={fmt}",
         data=json.dumps(body).encode("utf8"), headers={"xi-api-key": key, "Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             data = json.loads(resp.read())
     except urllib.error.HTTPError as err:
         sys.exit(f"ElevenLabs refused the request (HTTP {err.code}): {err.read()[:200].decode('utf8', 'replace')}")
-    return base64.b64decode(data["audio_base64"]), data.get("alignment") or {}
+    raw = base64.b64decode(data["audio_base64"])
+    audio = pcm_to_wav(raw, int(fmt.split("_")[1])) if is_pcm(fmt) else raw
+    return audio, data.get("alignment") or {}
 
 
 # ---------- script to pieces ----------
@@ -457,8 +504,8 @@ def normalise_piece(src, dst, track_smooth, ref, fill=(0.0, 0.0, 0.0)):
     cap.release()
     if writer is not None:
         writer.release()
-    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(tmp), "-i", str(src), "-map", "0:v", "-map", "1:a?",
-                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest")
+    # No audio: the trim step takes the sound from the narration, so this file's audio is never used. Written atomically.
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(tmp), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-an")
     tmp.unlink(missing_ok=True)
 
 
@@ -511,10 +558,17 @@ def read_frame_at(path, index):
     return f if ok else None
 
 
-def trim_piece(src, start_s, end_s, dst):
-    """Keep video and audio from start_s to end_s (seconds), so they stay in step."""
-    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(src), "-ss", f"{start_s:.4f}", "-to", f"{end_s:.4f}",
-                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k")
+def trim_piece_with_narration(src, narration, piece_start, piece_end, start_s, end_s, dst):
+    """Keep the picture from src, and take the sound from the narration itself, at 44.1 kHz.
+    LatentSync returns its audio at 16 kHz mono, which lowers the quality of the voice, so that audio is not kept.
+    piece_start and piece_end are where the piece sits in the narration (seconds). start_s and end_s are the part of
+    the piece that is kept (seconds from the start of the piece)."""
+    # The intermediate is a Matroska file with uncompressed (PCM) sound, so nothing is compressed before the final encode.
+    seg = dst.with_name(dst.stem + "-narration.wav")
+    cut_audio(narration, piece_start, piece_end, seg)
+    cc.atomic_ffmpeg(ffmpeg, dst, "matroska", "-i", str(src), "-i", str(seg), "-ss", f"{start_s:.4f}", "-to", f"{end_s:.4f}",
+                     "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                     "-c:a", "pcm_s16le", "-ar", "44100")
 
 
 JOIN_SEARCH = 4   # frames: how far a join may move at either side (a pause is never longer than this in the audio)
@@ -543,7 +597,8 @@ def assemble_pieces(norm_files, join_plan, joined_tmp):
     """Joins the trimmed pieces into one video at joined_tmp and returns the join centres in seconds.
     A crossfade starts at the end of the earlier clip minus the fade; a cut is a one-frame fade.
     One piece has no join. It is re-encoded with the same settings, because ffmpeg rejects an empty filter graph."""
-    out_args = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k"]
+    # Intermediate: picture as before, sound as PCM. The one AAC encode is in the label step.
+    out_args = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "pcm_s16le"]
     if len(norm_files) == 1:
         cc.atomic_ffmpeg(ffmpeg, joined_tmp, "mp4", "-i", str(norm_files[0]), *out_args)
         return []
@@ -565,6 +620,49 @@ def assemble_pieces(norm_files, join_plan, joined_tmp):
     cc.atomic_ffmpeg(ffmpeg, joined_tmp, "mp4", *inputs, "-filter_complex", ";".join(filters),
                      "-map", chain_v, "-map", chain_a, *out_args)
     return join_centres
+
+
+TARGET_LUFS = -16.0
+LOUDNESS_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=7"   # EBU R128: integrated -16 LUFS, true peak -1.5 dBTP, range 7 LU
+
+
+def final_encode(src, dst):
+    """The one encode of the sound, and the last encode of the picture. It burns in the AI-generated label, normalises the
+    loudness to -16 LUFS, and encodes the sound once as AAC (192 kbps, 48 kHz). Done here and nowhere else. Written atomically."""
+    cc.atomic_ffmpeg(ffmpeg, dst, "mp4", "-i", str(src), "-vf", LABEL_FILTER, "-af", LOUDNESS_FILTER,
+                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18")
+
+
+def measure_audio(path):
+    """The finished file's sound: sample rate, channels, integrated loudness (LUFS, EBU R128), and the length of the sound
+    and of the picture, in seconds. Uses ffmpeg's own meters. Nothing is written to disk except the report."""
+    header = subprocess.run([FF, "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
+    m = re.search(r"Audio: \w+.*?, (\d+) Hz, ([\w.]+)", header)
+    rate = int(m.group(1)) if m else None
+    channels = {"mono": 1, "stereo": 2, "5.1": 6}.get(m.group(2)) if m else None
+    meter = subprocess.run([FF, "-hide_banner", "-i", str(path), "-map", "0:a:0", "-af", "ebur128", "-f", "null", "-"],
+                           capture_output=True, text=True).stderr
+    lm = re.search(r"Integrated loudness:\s*I:\s*(-?[\d.]+)\s*LUFS", meter)
+    lufs = float(lm.group(1)) if lm else None
+    # Decoding the sound to 8 kHz mono gives the same length, and is quick.
+    pcm = subprocess.run([FF, "-v", "error", "-i", str(path), "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-ar", "8000", "-"],
+                         capture_output=True).stdout
+    audio_s = len(pcm) / (2 * 8000)
+    cap = cv2.VideoCapture(str(path))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    cap.release()
+    video_s = frames / fps
+    return {"sample_rate": rate, "channels": channels, "integrated_lufs": lufs,
+            "audio_seconds": round(audio_s, 3), "video_seconds": round(video_s, 3),
+            "drift_s": round(video_s - audio_s, 3)}
+
+
+def audio_passes(audio):
+    """The rules for the final sound: at least 44.1 kHz, within 1.5 LU of -16 LUFS, and within 0.1 s of the picture."""
+    return bool(audio["sample_rate"] and audio["sample_rate"] >= 44100
+                and audio["integrated_lufs"] is not None and abs(audio["integrated_lufs"] - TARGET_LUFS) <= 1.5
+                and abs(audio["drift_s"]) <= 0.1)
 
 
 def main():
@@ -600,8 +698,9 @@ def main():
 
     # 1. Audio and timestamps (cached by text, voice and settings)
     t0 = time.time()
-    tts_key = sha(script, voice["voice_id"], voice["settings"], voice.get("model_id", ELEVEN_MODEL))
-    narration = work / f"narration-{tts_key}.mp3"
+    fmt = eleven_output_format()
+    tts_key = narration_key(script, voice, fmt)
+    narration = work / f"narration-{tts_key}{narration_ext(fmt)}"
     align_path = work / f"narration-{tts_key}.json"
     # A cached narration is reused only if both files are complete. A file that fails the check is deleted and made again.
     if cc.reuse_cached(FF, narration, "audio") and cc.reuse_cached(FF, align_path, "json"):
@@ -661,7 +760,7 @@ def main():
         if cc.reuse_cached(FF, synced, "piece", expected_s=length):
             info.update({"cached": True, "cost_usd": 0.0, "seconds_taken": 0.0})
         else:
-            a_path = work / f"audio-{key}.mp3"
+            a_path = work / f"audio-{key}.wav"
             v_path = work / f"base-{key}.mp4"
             cut_audio(narration, s, e, a_path)
             make_base_piece(clip, start, length, v_path)
@@ -738,27 +837,25 @@ def main():
         j["fade_frames"] = 5 if j["mode"] == "crossfade" else 1
     trimmed = []
     for k, (a, b) in enumerate(trims):
-        dst = work / f"trim-{norm_files[k].stem}-{a}-{b}.mp4"
-        if not cc.reuse_cached(FF, dst, "video", expected_s=(b - a) / 25.0):
-            trim_piece(norm_files[k], a / 25.0, b / 25.0, dst)
+        # The "-narr48" name is new: trims made before this change are not reused. A trim must have picture and sound.
+        dst = work / f"trim-{norm_files[k].stem}-{a}-{b}-narr48.mkv"
+        if not cc.reuse_cached(FF, dst, "piece", expected_s=(b - a) / 25.0):
+            trim_piece_with_narration(norm_files[k], narration, bounds[k], bounds[k + 1], a / 25.0, b / 25.0, dst)
         trimmed.append(dst)
     norm_files = trimmed
     print("Joins: " + ", ".join(f"{j['mode']} (cost {j['pose_cost']}, drop {j['dropped_from_end_of_piece']}, skip {j['skipped_at_start_of_next']})" for j in join_plan), flush=True)
-    joined_tmp = work / f"joined-{sha([p.name for p in norm_files], [j['mode'] for j in join_plan])}.mp4"
+    joined_tmp = work / f"joined-{sha([p.name for p in norm_files], [j['mode'] for j in join_plan])}.mkv"
     join_centres = assemble_pieces(norm_files, join_plan, joined_tmp)
     # The "AI-generated" label is burned into the final video itself, not only the proof copy.
-    cc.atomic_ffmpeg(ffmpeg, out_path, "mp4", "-i", str(joined_tmp), "-vf", LABEL_FILTER, "-c:a", "copy",
-                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18")
+    final_encode(joined_tmp, out_path)
 
     # 7. Checks: raw change at every frame, flags above 3x the median, ghosting, and a contact sheet per join.
     sys.path.insert(0, str(ROOT / "tools"))
     import join_audit
     sheets = ROOT / "docs" / "screenshots" / "joins"
     audit = join_audit.audit(out_path, join_centres, sheets, tag=args.trainer)
-    video_s = media_duration(out_path)
-    audio_only = work / f"check-audio-{sha(out_path.name, str(out_path.stat().st_size))}.wav"
-    cc.atomic_ffmpeg(ffmpeg, audio_only, "wav", "-i", str(out_path), "-vn", "-ac", "1", "-ar", "16000")
-    audio_s = media_duration(audio_only)
+    audio = measure_audio(out_path)   # the final file's sound, as delivered (44.1 kHz or more, -16 LUFS check)
+    video_s, audio_s = audio["video_seconds"], audio["audio_seconds"]
     report["join_plan"] = join_plan
     report["checks"] = {
         "per_frame": {k: v for k, v in audit.items() if k not in ("spike_frames_over_3x", "ghost_frames_over_3x_variance", "joins")},
@@ -768,6 +865,8 @@ def main():
         "video_seconds": round(video_s, 2), "audio_seconds": round(audio_s, 2),
         "duration_drift_s": round(video_s - audio_s, 3),
         "duration_ok": abs(video_s - audio_s) < 0.1,
+        "audio": audio,
+        "audio_ok": audio_passes(audio),
         "faces_flagged": [p["piece"] for p in report["pieces"] if "checks" in p and not p["checks"]["ok"]],
     }
     report["status"] = "done"
