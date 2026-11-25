@@ -1,6 +1,7 @@
-﻿import React, { useState, useEffect, useCallback } from "react";
-import { Download, Loader2, Image as ImageIcon } from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
+import { Download, Loader2, Image as ImageIcon, RefreshCw } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, assessInfographicSvg, buildInfographicUserPrompt, normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 interface InfographicPreviewProps {
   archRaw: string;
@@ -28,20 +29,6 @@ function extractSVG(text: string): string {
   }
   return "";
 }
-
-function normalizeSvg(svg: string): string {
-  return svg.replace(/<svg\b([^>]*)>/i, (_match, attrs) => {
-    const hasPreserveAspectRatio = /preserveAspectRatio=/i.test(attrs);
-    const cleanedAttrs = attrs
-      .replace(/\swidth="[^"]*"/i, "")
-      .replace(/\sheight="[^"]*"/i, "")
-      .replace(/\sstyle="[^"]*"/i, "");
-
-    return `<svg${cleanedAttrs} width="100%" height="100%" style="display:block;width:100%;height:100%;"${hasPreserveAspectRatio ? "" : ' preserveAspectRatio="xMidYMid meet"'}>`;
-  });
-}
-
-const INFOGRAPHIC_SYSTEM_PROMPT = "You are an elite SVG infographic designer for polished corporate eLearning. Generate a sophisticated, presentation-quality SVG infographic that uses the full canvas confidently, with strong visual hierarchy, large readable headings, 3-5 clearly separated content zones, connectors, icons built only from SVG primitives, and disciplined whitespace. Avoid giant empty margins, tiny text, clip-art aesthetics, or toy layouts. The SVG must be self-contained, 1200x800, with no external fonts or images. Use only these colors: #0f172a, #123d78, #355fa8, #4f46e5, #7c3aed, #10b981, #f59e0b, #e8eef9, #f8fafc, #ffffff. Make it feel like a premium consulting slide, not a simple classroom handout. Return only SVG markup.";
 
 interface InfographicData {
   moduleTitle: string;
@@ -74,9 +61,31 @@ export const InfographicPreview: React.FC<InfographicPreviewProps> = ({ archRaw,
         .map((t: any) => (typeof t === "string" ? t : t.title || t.topic || t.name || ""));
       const vm = visualModules[i];
       const layoutType = vm?.slide_layout || vm?.infographic_description || "Standard Layout";
-      return { title, topics, layoutType };
+      const storedSvg = extractSVG(String(vm?.infographic_svg || vm?.generated_infographic_svg || vm?.infographic_description || ""));
+      return { title, topics, layoutType, storedSvg };
     });
   }, [archRaw, visualRaw]);
+
+  const generateOne = useCallback(async (mod: { title: string; topics: string[]; layoutType: string }) => {
+    const prompt = buildInfographicUserPrompt({ moduleTitle: mod.title, points: mod.topics });
+    let best = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data, error } = await supabase.functions.invoke("claude", {
+        body: {
+          systemPrompt: EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT,
+          userMessage: attempt
+            ? `${prompt}\nYour previous diagram was too sparse or had tiny text. Use bold sans-serif text (body >= 20px, headings >= 26px), rich visual cards, and fill 85% of the canvas.`
+            : prompt,
+        },
+      });
+      if (error || data?.error) continue;
+      const extracted = extractSVG(data.text || "");
+      if (!extracted) continue;
+      best = extracted;
+      if (assessInfographicSvg(extracted).ok) break;
+    }
+    return best ? normalizeInfographicSvg(best) : "";
+  }, []);
 
   useEffect(() => {
     const modules = getModules();
@@ -85,38 +94,29 @@ export const InfographicPreview: React.FC<InfographicPreviewProps> = ({ archRaw,
     setGenerating(true);
     setProgress({ current: 0, total: modules.length });
 
-    const initial = modules.map((m) => ({
-      moduleTitle: m.title,
-      layoutType: m.layoutType,
-      topics: m.topics,
-      svg: "",
-      loading: true,
-      error: false,
-    }));
+    const initial = modules.map((m) => {
+      const usableStored = m.storedSvg && assessInfographicSvg(m.storedSvg).ok;
+      return {
+        moduleTitle: m.title,
+        layoutType: m.layoutType,
+        topics: m.topics,
+        svg: usableStored ? normalizeInfographicSvg(m.storedSvg) : "",
+        loading: !usableStored,
+        error: false,
+      };
+    });
     setInfographics(initial);
 
-    // Generate sequentially
+    // Generate sequentially for modules without a passing stored infographic
     const generateAll = async () => {
       for (let i = 0; i < modules.length; i++) {
         setProgress({ current: i + 1, total: modules.length });
+        if (modules[i].storedSvg && assessInfographicSvg(modules[i].storedSvg).ok) continue;
         try {
-          const { data, error } = await supabase.functions.invoke("claude", {
-            body: {
-              systemPrompt: INFOGRAPHIC_SYSTEM_PROMPT,
-              userMessage: `Create an infographic for this module: ${modules[i].title}. Key topics: ${modules[i].topics.join(", ")}. Layout type: ${modules[i].layoutType}. Fill the canvas with a confident, information-dense layout, keep labels readable, show a clear learning flow, and make the output feel like a polished modern eLearning visual aid rather than a simplistic poster.`,
-            },
-          });
-
-          if (error || data?.error) {
-            setInfographics((prev) => prev.map((inf, j) =>
-              j === i ? { ...inf, loading: false, error: true } : inf
-            ));
-          } else {
-            const svg = normalizeSvg(extractSVG(data.text || ""));
-            setInfographics((prev) => prev.map((inf, j) =>
-              j === i ? { ...inf, loading: false, svg } : inf
-            ));
-          }
+          const svg = await generateOne(modules[i]);
+          setInfographics((prev) => prev.map((inf, j) =>
+            j === i ? { ...inf, loading: false, svg, error: !svg } : inf
+          ));
         } catch {
           setInfographics((prev) => prev.map((inf, j) =>
             j === i ? { ...inf, loading: false, error: true } : inf
@@ -128,6 +128,18 @@ export const InfographicPreview: React.FC<InfographicPreviewProps> = ({ archRaw,
 
     generateAll();
   }, [archRaw, visualRaw]);
+
+  const handleRegenerate = async (index: number) => {
+    const target = infographics[index];
+    if (!target || target.loading) return;
+    setInfographics((prev) => prev.map((inf, j) => (j === index ? { ...inf, loading: true, error: false } : inf)));
+    try {
+      const svg = await generateOne({ title: target.moduleTitle, topics: target.topics, layoutType: target.layoutType });
+      setInfographics((prev) => prev.map((inf, j) => (j === index ? { ...inf, loading: false, svg: svg || inf.svg, error: !svg } : inf)));
+    } catch {
+      setInfographics((prev) => prev.map((inf, j) => (j === index ? { ...inf, loading: false, error: true } : inf)));
+    }
+  };
 
   const downloadSVG = (svg: string, title: string) => {
     const blob = new Blob([svg], { type: "image/svg+xml" });
@@ -186,13 +198,24 @@ export const InfographicPreview: React.FC<InfographicPreviewProps> = ({ archRaw,
                     className="aspect-[3/2] w-full overflow-hidden rounded-[18px] border border-slate-200 bg-white p-3 shadow-[0_18px_44px_rgba(15,23,42,0.08)] [&_svg]:block [&_svg]:h-full [&_svg]:w-full [&_svg]:max-h-full [&_svg]:max-w-full"
                     dangerouslySetInnerHTML={{ __html: inf.svg }}
                   />
-                  <button
-                    onClick={() => downloadSVG(inf.svg, inf.moduleTitle)}
-                    className="absolute right-7 top-7 flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white/90 shadow-sm transition-all hover:bg-white"
-                    title="Download SVG"
-                  >
-                    <Download className="w-3.5 h-3.5 text-foreground" />
-                  </button>
+                  <div className="absolute right-7 top-7 flex items-center gap-1.5">
+                    <button
+                      onClick={() => handleRegenerate(i)}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white/90 shadow-sm transition-all hover:bg-white"
+                      title="Regenerate infographic"
+                      type="button"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-foreground" />
+                    </button>
+                    <button
+                      onClick={() => downloadSVG(inf.svg, inf.moduleTitle)}
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white/90 shadow-sm transition-all hover:bg-white"
+                      title="Download SVG"
+                      type="button"
+                    >
+                      <Download className="w-3.5 h-3.5 text-foreground" />
+                    </button>
+                  </div>
                 </>
               ) : inf.error ? (
                 <div className="flex aspect-[3/2] w-full items-center justify-center rounded-[18px] border border-red-200 bg-red-50">

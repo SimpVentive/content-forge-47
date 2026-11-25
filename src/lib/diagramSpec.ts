@@ -10,7 +10,7 @@
  *    the drawing must pass the shared infographic quality check, and it is stored with the course.
  */
 
-import { assessInfographicSvg } from "@/lib/infographicQuality";
+import { assessInfographicSvg, normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 export type MatrixSpec = {
   type: "matrix2x2";
@@ -115,7 +115,7 @@ const DIAGRAM_REQUEST_SYSTEM = [
   "Reply with exactly one of these and nothing else:",
   "(1) If the passage describes a 2×2 grid, one line in this form:",
   "[MATRIX2X2 | title: <short title> | columns: <left label>; <right label> | rows: <top label>; <bottom label> | cells: <top-left>; <top-right>; <bottom-left>; <bottom-right>]",
-  "(2) Otherwise, one complete SVG that draws the visual the passage refers to. Use viewBox=\"0 0 1200 800\", font-family='system-ui, sans-serif', labelled parts that fill the canvas, and colours only from #0f172a, #123d78, #355fa8, #4f46e5, #10b981, #f59e0b, #e8eef9, #f8fafc, #ffffff. No scripts, no external images, no fake buttons.",
+  "(2) Otherwise, one complete SVG that draws the visual the passage refers to. Use viewBox=\"0 0 1200 800\", font-family='Inter, system-ui, sans-serif', bold headings (font-size >= 24, font-weight 700), readable body labels (font-size >= 20, font-weight 500, never under 18), crisp strokes (stroke-width >= 2.5), labelled parts filling 85% of the canvas, and colours only from #0f172a, #123d78, #355fa8, #4f46e5, #10b981, #f59e0b, #e8eef9, #f8fafc, #ffffff. No scripts, no external images, no fake buttons.",
   "(3) If the passage refers to no visual at all, the word NONE.",
 ].join(" ");
 
@@ -242,7 +242,7 @@ function textBlock(lines: string[], x: number, centreY: number, size: number, we
 /** Draws a diagram for the screen. Matrices are drawn from their fields; SVGs are sanitised and shown as drawn. */
 export function renderDiagramSvg(spec: DiagramSpec): string {
   if (spec.type === "svg") {
-    return sanitizeSvg(spec.svg).replace(/<svg\b/i, `<svg role="img" aria-label="${escapeXml(spec.title)}"`);
+    return normalizeInfographicSvg(sanitizeSvg(spec.svg)).replace(/<svg\b/i, `<svg role="img" aria-label="${escapeXml(spec.title)}"`);
   }
   const colX = [320, 760];
   const colW = 420;

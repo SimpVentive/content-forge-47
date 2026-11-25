@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { assessmentKindOf, collectAssessmentItems, fillBlankAnswers, normalizeAssessmentAnswer, normalizeBlankAnswer, resolveAssessmentAnswer, resolveMatchPairings } from "@/lib/assessmentAnswer";
 import { normalizeForMatch, resolveCourseQuestionBudget, splitSentences, splitTopicContentIntoSlides } from "@/lib/slideBuilder";
-import { assessInfographicSvg, buildInfographicUserPrompt, EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, extractSvgLabels, INFOGRAPHIC_EXPLAIN_SYSTEM_PROMPT, buildInfographicExplainPrompt } from "@/lib/infographicQuality";
+import { assessInfographicSvg, buildInfographicUserPrompt, EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, extractSvgLabels, INFOGRAPHIC_EXPLAIN_SYSTEM_PROMPT, buildInfographicExplainPrompt, normalizeInfographicSvg } from "@/lib/infographicQuality";
 import { carryDiagramsForward, extractDiagramSpecs, findDiagramRevealIndex, isDiagramRevealed, renderDiagramSvg, type DiagramSpec } from "@/lib/diagramSpec";
 
 /* helpers */
@@ -699,7 +699,7 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
             || topicVisual.sceneSvg
             || topicVisual.svg;
           if (typeof svgContent === "string" && svgContent.trim().length > 0) {
-            generatedSceneSvg = normalizeSvg(svgContent);
+            generatedSceneSvg = normalizeInfographicSvg(svgContent);
           }
         }
 
@@ -880,20 +880,6 @@ function extractSVG(text: string): string {
   return "";
 }
 
-function normalizeSvg(svg: string): string {
-  return svg.replace(/<svg\b([^>]*)>/i, (_match, attrs) => {
-    const hasPreserveAspectRatio = /preserveAspectRatio=/i.test(attrs);
-    const cleanedAttrs = attrs
-      .replace(/\swidth="[^"]*"/i, "")
-      .replace(/\sheight="[^"]*"/i, "")
-      .replace(/\sstyle="[^"]*"/i, "");
-
-    return `<svg${cleanedAttrs} width="100%" height="100%" style="display:block;width:100%;height:100%;"${hasPreserveAspectRatio ? "" : ' preserveAspectRatio="xMidYMid meet"'}>`;
-  });
-}
-
-const INFOGRAPHIC_SYSTEM_PROMPT = "You are an elite SVG infographic designer for polished corporate eLearning. Generate a sophisticated, presentation-quality SVG infographic that uses the full canvas confidently, with strong visual hierarchy, large readable headings, 3-5 clearly separated content zones, connectors, icons built only from SVG primitives, and disciplined whitespace. Avoid giant empty margins, tiny text, clip-art aesthetics, or toy layouts. The SVG must be self-contained, 1200x800, with no external fonts or images. Keep every element inside the canvas with at least 40px margin, keep titles under 60 characters, keep each label within its box so no text runs past the edges, and use body text of at least 22px so it stays legible when scaled. Use only these colors: #0f172a, #123d78, #355fa8, #4f46e5, #7c3aed, #10b981, #f59e0b, #e8eef9, #f8fafc, #ffffff. Make it feel like a premium consulting slide, not a simple classroom handout. Return only SVG markup.";
-
 /**
  * The infographic agent sometimes stores finished SVG markup in the
  * "description" field. Split it: markup is rendered as the image, and a
@@ -928,15 +914,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string; topicTitle?: string; content?: string }> = ({ description: rawDescription, moduleTitle, topicTitle, content }) => {
+const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string; topicTitle?: string; content?: string; standalone?: boolean }> = ({ description: rawDescription, moduleTitle, topicTitle, content, standalone = false }) => {
   const parsed = useMemo(() => splitInfographicDescription(rawDescription), [rawDescription]);
   const description = parsed.text || moduleTitle;
   // Stored SVGs that fail the shared quality rule are regenerated as teaching diagrams.
   const storedOk = useMemo(() => (parsed.svg ? assessInfographicSvg(parsed.svg).ok : false), [parsed.svg]);
   const [expanded, setExpanded] = useState(false);
-  const [svg, setSvg] = useState(() => (parsed.svg && storedOk ? normalizeSvg(parsed.svg) : ""));
+  const [svg, setSvg] = useState(() => (parsed.svg && storedOk ? normalizeInfographicSvg(parsed.svg) : ""));
   useEffect(() => {
-    setSvg(parsed.svg && storedOk ? normalizeSvg(parsed.svg) : "");
+    setSvg(parsed.svg && storedOk ? normalizeInfographicSvg(parsed.svg) : "");
   }, [parsed.svg, storedOk]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -952,8 +938,8 @@ const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string;
   useLayoutEffect(() => { fitSvgToContent(inlineSvgRef.current); }, [svg, expanded]);
   useLayoutEffect(() => { fitSvgToContent(focusSvgRef.current); }, [svg, showZoomed]);
 
-  const generateSvg = useCallback(async () => {
-    if (svg || loading) return;
+  const generateSvg = useCallback(async (force = false) => {
+    if ((!force && svg) || loading) return;
     setLoading(true);
     setError(false);
     setErrorDetail("");
@@ -964,7 +950,7 @@ const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string;
       let best = "";
       for (let attempt = 0; attempt < 2; attempt++) {
         const { data, error: fnErr } = await withTimeout(supabase.functions.invoke("claude", {
-          body: { systemPrompt: EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, userMessage: attempt ? `${userMessage}\nYour previous diagram was too sparse. Fill the canvas with labelled parts and a worked example.` : userMessage },
+          body: { systemPrompt: EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, userMessage: attempt ? `${userMessage}\nYour previous diagram was too sparse or had tiny text. Use bold sans-serif text (body >= 20px, headings >= 26px), rich visual cards, and fill 85% of the canvas.` : userMessage },
         }), INFOGRAPHIC_TIMEOUT_MS, INFOGRAPHIC_TIMEOUT_MESSAGE);
         if (fnErr || data?.error) {
           reason = fnErr?.message || data?.error || "The AI service returned no response.";
@@ -978,14 +964,14 @@ const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string;
         best = result;
         if (assessInfographicSvg(result).ok) break;
       }
-      if (best) setSvg(normalizeSvg(best));
-      else if (parsed.svg) setSvg(normalizeSvg(parsed.svg));
+      if (best) setSvg(normalizeInfographicSvg(best));
+      else if (parsed.svg) setSvg(normalizeInfographicSvg(parsed.svg));
       else {
         setErrorDetail(reason);
         setError(true);
       }
     } catch (err) {
-      if (parsed.svg) setSvg(normalizeSvg(parsed.svg));
+      if (parsed.svg) setSvg(normalizeInfographicSvg(parsed.svg));
       else {
         setErrorDetail(err instanceof Error ? err.message : "Unexpected error.");
         setError(true);
@@ -1070,6 +1056,17 @@ const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string;
               <p className="mt-1 text-[13px] text-slate-300">Built from the module structure and meant to give the learner a fast mental model before the deeper content.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {!standalone && (
+                <button
+                  onClick={() => generateSvg(true)}
+                  disabled={loading}
+                  className="inline-flex h-10 items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 text-[12px] font-[800] text-slate-100 transition-all hover:bg-white/15 disabled:opacity-60"
+                  type="button"
+                >
+                  {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  Regenerate
+                </button>
+              )}
               <button
                 onClick={explainImage}
                 disabled={explaining}
@@ -1128,7 +1125,7 @@ const InfographicVisualAid: React.FC<{ description: string; moduleTitle: string;
             <div className="flex h-[240px] flex-col items-center justify-center gap-2 rounded-[24px] border border-red-400/30 bg-red-500/10">
               <p className="text-[13px] text-red-200">Failed to generate infographic</p>
               {errorDetail && <p className="max-w-[80%] text-center text-[11px] text-red-200/80">{errorDetail}</p>}
-              <button onClick={generateSvg} className="text-[12px] font-semibold text-[#cfe0ff] hover:underline" type="button">
+              <button onClick={() => generateSvg(true)} className="text-[12px] font-semibold text-[#cfe0ff] hover:underline" type="button">
                 Retry
               </button>
             </div>
@@ -2646,7 +2643,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
         ) : slide.visualSvg ? (
           <div
             className="h-full w-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full [&_svg]:max-h-full [&_svg]:max-w-full"
-            dangerouslySetInnerHTML={{ __html: slide.visualSvg }}
+            dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(slide.visualSvg) }}
           />
         ) : null;
         const diagramMarkup = slide.diagram && diagramRevealed ? (
@@ -2819,6 +2816,9 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                     <InfographicVisualAid
                       description={slide.infographicSvg}
                       moduleTitle={slide.moduleTitle}
+                      topicTitle={slide.topicTitle}
+                      content={slide.content}
+                      standalone={standalone}
                     />
                   </div>
                 )}
@@ -3152,6 +3152,9 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                     <InfographicVisualAid
                       description={slide.infographicSvg}
                       moduleTitle={slide.moduleTitle}
+                      topicTitle={slide.topicTitle}
+                      content={slide.content}
+                      standalone={standalone}
                     />
                   </div>
                 )}

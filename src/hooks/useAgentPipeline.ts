@@ -1,5 +1,5 @@
 import { requireLessonContent } from "@/lib/lessonContent";
-import { EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, assessInfographicSvg, buildInfographicUserPrompt } from "@/lib/infographicQuality";
+import { EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, assessInfographicSvg, buildInfographicUserPrompt, normalizeInfographicSvg } from "@/lib/infographicQuality";
 import { addMissingDiagramMarkers } from "@/lib/diagramSpec";
 import { ANSWER_AUDIT_SYSTEM_PROMPT, applyAnswerCorrections, buildAnswerAuditUserMessage, collectVerifiableQuestions } from "@/lib/assessmentVerification";
 import { useState, useCallback, useRef, useEffect } from "react";
@@ -1608,13 +1608,13 @@ ZERO-REPETITION RULE — ABSOLUTE:
               const svgPrompt = buildInfographicUserPrompt({ moduleTitle: modTitle, points: topics }) + ` ${buildSlideLayoutInstruction(params?.slideLayout)}`;
               let bestSvg = "";
               for (let attempt = 0; attempt < 2; attempt++) {
-                const svgText = await callClaude(EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, attempt ? `${svgPrompt}\nYour previous diagram was too sparse. Fill the canvas with labelled parts and a worked example.` : svgPrompt);
+                const svgText = await callClaude(EXPLAINER_INFOGRAPHIC_SYSTEM_PROMPT, attempt ? `${svgPrompt}\nYour previous diagram was too sparse or had tiny text. Use bold sans-serif text (body >= 20px, headings >= 26px), rich visual cards, and fill 85% of the canvas.` : svgPrompt);
                 const svgMatch = svgText.match(/<svg[\s\S]*?<\/svg>/i);
                 if (!svgMatch) continue;
                 bestSvg = svgMatch[0];
                 if (assessInfographicSvg(bestSvg).ok) break;
               }
-              svgs.push(bestSvg);
+              svgs.push(bestSvg ? normalizeInfographicSvg(bestSvg) : "");
             } catch {
               svgs.push("");
             }
@@ -1702,11 +1702,11 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
                 try {
                   const sceneSvgText = await callClaude(
-                    "You are an SVG scene designer for corporate learning. Generate a complete, self-contained SVG visual scene (800x520px). The result must be an original AI-generated illustration only, never based on any copyrighted photo or branded asset. Style goal: polished semi-realistic corporate scene, with believable office environments, people silhouettes or simplified characters, devices, tables, glass walls, notebooks, and workspaces. Use only SVG primitives and gradients. No external fonts, no external images. Use system-ui, sans-serif if text is needed, but prefer visual storytelling over labels. Keep it professional, diverse, contemporary, and uncluttered. Return ONLY SVG markup.",
+                    "You are a senior SVG illustration designer for corporate learning. Generate a complete, self-contained SVG scene with viewBox=\"0 0 800 520\" and font-family=\"Inter, system-ui, sans-serif\". The result must be an original editorial-quality flat vector illustration with rich layered gradients, warm depth, bold clean shapes, and confident strokes (stroke-width >= 2.5) — never spindly clip-art or thin wireframes. Depict believable workplace environments, simplified modern characters, devices, tables, glass walls, and workspaces. Use only SVG primitives and gradients. No external fonts or images, no copyrighted logos. Return ONLY SVG markup.",
                     `Create an original AI-generated slide visual for corporate training. Module: ${modTitle}. Topic: ${topicTitle}. Style: ${topicVisual.image_style || "realistic-office"}. Placement intent: ${topicVisual.placement || "side-panel"}. Scene brief: ${topicVisual.image_prompt || `A realistic workplace scene illustrating ${topicTitle}.`}. Accessibility alt text target: ${topicVisual.alt_text || `AI-generated visual illustrating ${topicTitle}.`}. Do not include any copyrighted logos, brands, or identifiable trademarked products.`
                   );
                   const sceneSvgMatch = sceneSvgText.match(/<svg[\s\S]*?<\/svg>/i);
-                  topicVisual.generated_scene_svg = sceneSvgMatch ? sceneSvgMatch[0] : "";
+                  topicVisual.generated_scene_svg = sceneSvgMatch ? normalizeInfographicSvg(sceneSvgMatch[0]) : "";
                   topicVisual.image_approved = false;
                 } catch {
                   topicVisual.generated_scene_svg = "";

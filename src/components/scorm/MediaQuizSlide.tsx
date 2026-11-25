@@ -5,6 +5,7 @@
  */
 
 import React from "react";
+import { normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 export interface MediaQuizSlideProps {
   moduleTitle: string;
@@ -93,7 +94,7 @@ export const MediaQuizSlide: React.FC<MediaQuizSlideProps> = ({
                     ) : visualSvg ? (
                       <div
                         className="w-full h-full [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
-                        dangerouslySetInnerHTML={{ __html: visualSvg }}
+                        dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(visualSvg) }}
                       />
                     ) : (
                       <p className="text-[14px] text-[#607896]">

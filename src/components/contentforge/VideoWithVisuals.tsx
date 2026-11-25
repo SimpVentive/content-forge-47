@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect, useRef } from "react";
+import { normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 export interface VisualOverlay {
   svgContent: string;
@@ -92,7 +93,7 @@ export const VideoWithVisuals: React.FC<VideoWithVisualsProps> = ({
                     >
                       <div
                         dangerouslySetInnerHTML={{
-                          __html: visual.svgContent,
+                          __html: normalizeInfographicSvg(visual.svgContent),
                         }}
                         className="max-w-full h-auto"
                       />

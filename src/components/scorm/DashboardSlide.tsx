@@ -4,6 +4,7 @@
  */
 
 import React from "react";
+import { normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 export interface DashboardSlideProps {
   moduleTitle: string;
@@ -79,15 +80,15 @@ export const DashboardSlide: React.FC<DashboardSlideProps> = ({
               />
             ) : visualSvg ? (
               <div
-                className="max-w-full max-h-96"
-                dangerouslySetInnerHTML={{ __html: visualSvg }}
+                className="w-full max-w-full max-h-96 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(visualSvg) }}
               />
             ) : infographicSvg ? (
               <div className="text-center">
                 <p className="text-slate-600 text-sm font-semibold mb-3">Module Infographic</p>
                 <div
-                  className="max-w-full max-h-80"
-                  dangerouslySetInnerHTML={{ __html: infographicSvg }}
+                  className="w-full max-w-full max-h-80 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                  dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(infographicSvg) }}
                 />
               </div>
             ) : (

@@ -4,6 +4,7 @@
  */
 
 import React from "react";
+import { normalizeInfographicSvg } from "@/lib/infographicQuality";
 
 export interface GuidedNotesSlideProps {
   moduleTitle: string;
@@ -85,15 +86,15 @@ export const GuidedNotesSlide: React.FC<GuidedNotesSlideProps> = ({
               />
             ) : visualSvg ? (
               <div
-                className="max-w-full max-h-96"
-                dangerouslySetInnerHTML={{ __html: visualSvg }}
+                className="w-full max-w-full max-h-96 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(visualSvg) }}
               />
             ) : infographicSvg && isFirstPart ? (
               <div className="w-full">
                 <p className="text-center text-slate-600 text-xs font-semibold mb-3">Concept Map</p>
                 <div
-                  className="max-w-full max-h-80"
-                  dangerouslySetInnerHTML={{ __html: infographicSvg }}
+                  className="w-full max-w-full max-h-80 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+                  dangerouslySetInnerHTML={{ __html: normalizeInfographicSvg(infographicSvg) }}
                 />
               </div>
             ) : (
