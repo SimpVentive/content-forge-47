@@ -124,5 +124,41 @@ class OutputFormatTests(unittest.TestCase):
         self.assertEqual(audio, mp3_like)
 
 
+class SpeedTests(unittest.TestCase):
+    def test_default_speed_leaves_settings_and_key_unchanged(self):
+        self.assertEqual(mm.voice_settings(VOICE), VOICE["settings"])
+        self.assertEqual(mm.narration_key(SCRIPT, dict(VOICE, speed=1.0), "mp3_44100_128"),
+                         mm.narration_key(SCRIPT, VOICE, "mp3_44100_128"))
+
+    def test_speed_in_range_changes_settings_and_key(self):
+        slow = dict(VOICE, speed=0.95)
+        self.assertEqual(mm.voice_settings(slow)["speed"], 0.95)
+        self.assertNotIn("speed", VOICE["settings"], "the source settings must not be changed")
+        self.assertNotEqual(mm.narration_key(SCRIPT, slow, "mp3_44100_128"),
+                            mm.narration_key(SCRIPT, VOICE, "mp3_44100_128"))
+
+    def test_speed_outside_range_is_refused(self):
+        for bad in (0.85, 1.05, 0.0):
+            with self.assertRaises(SystemExit):
+                mm.voice_speed(dict(VOICE, speed=bad))
+
+    def test_speed_is_sent_to_elevenlabs_only_when_set(self):
+        seen = []
+
+        def fake(req, timeout=None):
+            seen.append(json.loads(req.data))
+            return FakeResponse({"audio_base64": base64.b64encode(b"ID3").decode(), "alignment": {}})
+
+        real = mm.urllib.request.urlopen
+        mm.urllib.request.urlopen = fake
+        try:
+            mm.eleven_tts(SCRIPT, dict(VOICE, speed=0.92), "k")
+            mm.eleven_tts(SCRIPT, VOICE, "k")
+        finally:
+            mm.urllib.request.urlopen = real
+        self.assertEqual(seen[0]["voice_settings"]["speed"], 0.92)
+        self.assertNotIn("speed", seen[1]["voice_settings"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

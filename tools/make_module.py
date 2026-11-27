@@ -162,10 +162,32 @@ def narration_ext(fmt):
     return ".wav" if is_pcm(fmt) else ".mp3"
 
 
+SPEED_DEFAULT = 1.0
+SPEED_MIN, SPEED_MAX = 0.90, 1.00   # approved range for the narration speed
+
+
+def voice_speed(voice):
+    """Optional narration speed (ElevenLabs "speed"). It is read only from the top level of the local voice.json, not from
+    the voice settings, which the worker writes from the browser-saved values. Default 1.0 is unchanged behaviour."""
+    s = float(voice.get("speed", SPEED_DEFAULT))
+    if not (SPEED_MIN <= s <= SPEED_MAX):
+        sys.exit(f"speed {s} is outside the approved range {SPEED_MIN} to {SPEED_MAX}")
+    return s
+
+
+def voice_settings(voice):
+    """The voice settings sent to ElevenLabs. "speed" is added only when it is not 1.0, so the default request and key are unchanged."""
+    settings = dict(voice["settings"])
+    s = voice_speed(voice)
+    if s != SPEED_DEFAULT:
+        settings["speed"] = s
+    return settings
+
+
 def narration_key(script, voice, fmt):
     """The cache key of the narration. The default format is not part of the key, so narrations made before the
     setting existed are still reused. Any other format is part of the key, so a format change makes a new narration."""
-    parts = [script, voice["voice_id"], voice["settings"], voice.get("model_id", ELEVEN_MODEL)]
+    parts = [script, voice["voice_id"], voice_settings(voice), voice.get("model_id", ELEVEN_MODEL)]
     if fmt != DEFAULT_OUTPUT_FORMAT:
         parts.append(fmt)
     return sha(*parts)
@@ -187,7 +209,7 @@ def pcm_to_wav(raw, rate):
 def eleven_tts(text, voice, key):
     """Narration from ElevenLabs with timestamps. Returns (audio bytes, alignment). PCM is returned as WAV."""
     fmt = eleven_output_format()
-    body = {"text": text, "model_id": voice.get("model_id", ELEVEN_MODEL), "voice_settings": voice["settings"]}
+    body = {"text": text, "model_id": voice.get("model_id", ELEVEN_MODEL), "voice_settings": voice_settings(voice)}
     req = urllib.request.Request(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice['voice_id']}/with-timestamps?output_format={fmt}",
         data=json.dumps(body).encode("utf8"), headers={"xi-api-key": key, "Content-Type": "application/json"}, method="POST")
