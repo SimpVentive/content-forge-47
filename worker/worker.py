@@ -135,11 +135,14 @@ class Heartbeat:
 
 def cache_files_to_save(folder):
     """The cache files that may be uploaded: complete and readable, with an allowed name and type.
+    Only the narration (narration-*) and the lip-synced pieces (piece-*) are kept: those are the paid results.
     Any .tmp file (a write that did not finish) is skipped, and so is a file that fails the check."""
     ffmpeg = cache_check.find_ffmpeg()
     keep = []
     for p in sorted((folder / "cache").iterdir()):
         if not p.is_file() or ".tmp" in p.name or not SAFE_NAME.match(p.name):
+            continue
+        if not p.name.startswith(("narration-", "piece-")):
             continue
         if p.suffix.lower() not in UPLOAD_SUFFIXES:
             continue

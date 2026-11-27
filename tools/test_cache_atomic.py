@@ -136,15 +136,32 @@ class CacheTests(unittest.TestCase):
         shutil.copy(self.good, cache / "piece-ok.mp4.tmp")          # a complete-looking .tmp file: still never uploaded
         make_mp3(cache / "narration-x.mp3", 3.0)
         (cache / "junk.avi").write_bytes(b"not a video")
-        (cache / "align-x.json").write_text(json.dumps({"ok": 1}), "utf8")
+        (cache / "narration-x.json").write_text(json.dumps({"ok": 1}), "utf8")
 
         names = [p.name for p in worker.cache_files_to_save(folder)]
         self.assertIn("piece-ok.mp4", names)
         self.assertIn("narration-x.mp3", names)
-        self.assertIn("align-x.json", names)
+        self.assertIn("narration-x.json", names)
         self.assertNotIn("piece-trunc.mp4", names, "a truncated piece must not be uploaded")
         self.assertFalse(any(".tmp" in n for n in names), "a .tmp file must never be uploaded")
         self.assertNotIn("junk.avi", names, "a file type that is not uploaded")
+
+    def test_only_narration_and_piece_files_are_uploaded(self):
+        folder = self.dir / "job-names"
+        cache = folder / "cache"
+        shutil.rmtree(folder, ignore_errors=True)
+        cache.mkdir(parents=True)
+        shutil.copy(self.good, cache / "piece-ok.mp4")
+        make_mp3(cache / "narration-x.mp3", 3.0)
+        (cache / "narration-x.json").write_text(json.dumps({"ok": 1}), "utf8")
+        # Working files that are not paid results: never uploaded, even when they are valid media.
+        shutil.copy(self.good, cache / "base-abc.mp4")
+        shutil.copy(self.good, cache / "norm-piece-abc-def.mp4")
+        shutil.copy(self.good, cache / "trim-norm-piece-abc-0-100.mp4")
+        make_mp3(cache / "audio-abc.mp3", 3.0)
+
+        names = [p.name for p in worker.cache_files_to_save(folder)]
+        self.assertEqual(sorted(names), ["narration-x.json", "narration-x.mp3", "piece-ok.mp4"])
 
     def test_save_pieces_uploads_only_what_passes(self):
         folder = self.dir / "job2"
