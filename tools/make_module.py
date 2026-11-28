@@ -503,7 +503,8 @@ def background_colour(path, every=10):
 
 
 # Face normalisation settings. Any change here changes the normalised pieces' cache key (see normalise_key).
-NORM_MARGIN = 0.12            # crop this share of the frame from each side, after the shift; a fixed zoom of 1 / (1 - 2 x 0.12)
+NORM_MARGIN = 0.03            # crop this share of the frame from each side, after the shift; a fixed zoom of 1 / (1 - 2 x 0.03).
+                              # 3% is the smallest tested margin that keeps flat edges at the source level (see fix/margin-results.json)
 NORM_MAX_SHIFT_PX = 6.0       # the per-frame correction is limited to this many pixels (never more than the margin)
 NORM_SMOOTH_FRAMES = 25       # the face track is smoothed over about 1 second (25 frames at 25 fps)
 NORM_FLAT_STD = 3.0           # an edge strip whose texture standard deviation is below this (in every channel) is flat
