@@ -27,6 +27,10 @@ PASS = os.environ.get("WORKER_PASS", "")
 ANON = os.environ.get("SUPABASE_ANON_KEY", "")
 HEARTBEAT_SECONDS = 300  # a progress message this often keeps the job from going stale
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$")
+UPLOAD_SUFFIXES = (".mp4", ".mp3", ".wav", ".json")
+
+sys.path.insert(0, str(REPO / "tools"))
+import cache_check  # noqa: E402  (the same checks tools/make_module.py uses before it reuses a cached file)
 
 
 class GatewayError(Exception):
@@ -129,11 +133,39 @@ class Heartbeat:
         self.stop.set()
 
 
+def cache_files_to_save(folder):
+    """The cache files that may be uploaded: complete and readable, with an allowed name and type.
+    Only the narration (narration-*) and the lip-synced pieces (piece-*) are kept: those are the paid results.
+    Any .tmp file (a write that did not finish) is skipped, and so is a file that fails the check."""
+    ffmpeg = cache_check.find_ffmpeg()
+    keep = []
+    for p in sorted((folder / "cache").iterdir()):
+        if not p.is_file() or ".tmp" in p.name or not SAFE_NAME.match(p.name):
+            continue
+        if not p.name.startswith(("narration-", "piece-")):
+            continue
+        if p.suffix.lower() not in UPLOAD_SUFFIXES:
+            continue
+        if p.suffix.lower() == ".json":
+            kind = "json"
+        elif p.name.startswith("piece-"):
+            kind = "piece"
+        elif p.suffix.lower() in (".mp3", ".wav"):
+            kind = "audio"
+        else:
+            kind = "video"
+        if cache_check.media_ok(ffmpeg, p, kind):
+            keep.append(p)
+        else:
+            log(f"skipped a cache file that failed the check ({kind})")
+    return keep
+
+
 def save_pieces(job_id, token, folder):
     """Uploads the cached pieces through signed links. Best effort: it never raises, so the job still
     ends through the normal path. Returns the upload links (including the output links), or None if it failed."""
     try:
-        names = sorted(p.name for p in (folder / "cache").iterdir() if p.is_file() and SAFE_NAME.match(p.name))
+        names = [p.name for p in cache_files_to_save(folder)]
         up = gateway("links_upload", job_id=job_id, claim_token=token, names=names)
         for item in up.get("cache", []):
             src = folder / "cache" / item["name"]

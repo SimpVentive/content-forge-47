@@ -29,7 +29,8 @@ import pathlib, sys
 args = sys.argv[1:]
 trainer = pathlib.Path(args[args.index("--trainer") + 1])
 (trainer / "cache").mkdir(parents=True, exist_ok=True)
-(trainer / "cache" / "piece-fake-test.mp4").write_bytes(b"\\x00" * 2048)
+import shutil
+shutil.copy(pathlib.Path(__file__).with_name("valid_piece.mp4"), trainer / "cache" / "piece-fake-test.mp4")
 sys.exit(1)
 '''
 
@@ -61,6 +62,12 @@ def run():
     fake_dir = Path(tempfile.mkdtemp(prefix="worker_pieces_"))
     fake_tool = fake_dir / "fake_tool.py"
     fake_tool.write_text(FAKE_TOOL, "utf8")
+    # A real 4-second piece with audio, so the worker's check accepts it. The fake tool copies it into the cache.
+    import subprocess
+    import cache_check as cc
+    subprocess.run([cc.find_ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(fake_dir / "valid_piece.mp4")], check=True)
     worker.MODULE_TOOL = fake_tool
     worker.WORK = fake_dir / "work"
 
