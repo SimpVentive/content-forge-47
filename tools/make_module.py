@@ -460,7 +460,8 @@ def track_all(path):
         if res.face_landmarks:
             p = np.array([(q.x * W, q.y * H) for q in res.face_landmarks[0]])
             c = (p[10] + p[152]) / 2.0
-            track.append((float(c[0]), float(c[1]), float(np.hypot(*(p[10] - p[152])))))
+            # Size is the eye-to-eye distance (outer eye corners), which does not move with the jaw as a chin measure does.
+            track.append((float(c[0]), float(c[1]), float(np.hypot(*(p[33] - p[263])))))
         else:
             track.append(None)
     cap.release()
@@ -501,10 +502,64 @@ def background_colour(path, every=10):
     return tuple(float(c) for c in np.median(np.array(samples), axis=0)) if samples else (0.0, 0.0, 0.0)
 
 
+# Face normalisation settings. Any change here changes the normalised pieces' cache key (see normalise_key).
+NORM_MARGIN = 0.03            # crop this share of the frame from each side, after the shift; a fixed zoom of 1 / (1 - 2 x 0.03).
+                              # 3% is the smallest tested margin that keeps flat edges at the source level (see fix/margin-results.json)
+NORM_MAX_SHIFT_PX = 6.0       # the per-frame correction is limited to this many pixels (never more than the margin)
+NORM_SMOOTH_FRAMES = 25       # the face track is smoothed over about 1 second (25 frames at 25 fps)
+NORM_FLAT_STD = 3.0           # an edge strip whose texture standard deviation is below this (in every channel) is flat
+NORM_FLAT_STRIP_PX = 30       # width of each edge strip that is checked
+NORM_FLAT_MAX_SHARE = 0.01    # a piece with more than 1% of frames having a flat edge is refused
+NORM_VERSION = "crop-fixed-zoom-eye-v3"
+
+
+def correction_shift(ref_c, cur_c, limit=None):
+    """The shift that moves the face towards the reference, limited to a few pixels."""
+    limit = NORM_MAX_SHIFT_PX if limit is None else limit
+    return float(np.clip(ref_c - cur_c, -limit, limit))
+
+
+def normalise_key(ref):
+    """The cache key of a normalised piece: the reference and every setting that changes the output."""
+    return sha(list(ref), NORM_VERSION, NORM_MARGIN, NORM_MAX_SHIFT_PX, NORM_SMOOTH_FRAMES, NORM_FLAT_STRIP_PX)
+
+
+def flat_edge_share(path, strip=None, std_limit=None):
+    """The share of frames where the left or right edge strip is flat: texture standard deviation below the limit
+    in every colour channel. An uncovered or blank edge shows as flat."""
+    strip = NORM_FLAT_STRIP_PX if strip is None else strip
+    std_limit = NORM_FLAT_STD if std_limit is None else std_limit
+    cap = cv2.VideoCapture(str(path))
+    frames = flat = 0
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        left = f[:, :strip].reshape(-1, 3).std(axis=0).max()
+        right = f[:, -strip:].reshape(-1, 3).std(axis=0).max()
+        if left < std_limit or right < std_limit:
+            flat += 1
+        frames += 1
+    cap.release()
+    return flat / frames if frames else 0.0
+
+
+def check_flat_edges(path, source):
+    """Refuses a normalised piece that has more flat edge frames than its source. Some source footage is flat at the
+    edges (a plain wall), so the check compares with the source: normalisation must not add flat edges (the blank-strip fault).
+    Returns (normalised share, source share)."""
+    share, base = flat_edge_share(path), flat_edge_share(source)
+    if share - base > NORM_FLAT_MAX_SHARE:
+        sys.exit(f"{path.name}: {share:.1%} of frames have a flat edge, against {base:.1%} in the source "
+                 f"(limit: at most {NORM_FLAT_MAX_SHARE:.0%} more). The piece is not used.")
+    return share, base
+
+
 def normalise_piece(src, dst, track_smooth, ref, fill=(0.0, 0.0, 0.0)):
-    """Warp every frame so the face sits at the reference position and size (no zoom drift).
-    Edges the warp uncovers are filled with the background colour."""
-    rcx, rcy, rfh = ref
+    """Keep the picture steady: a shift of at most NORM_MAX_SHIFT_PX towards the reference face, then a fixed crop of
+    NORM_MARGIN from every side and a resize back to full size. The zoom is the same in every frame, and the crop is
+    larger than the largest shift, so no edge is ever uncovered. fill is only a safety net and is not expected to show."""
+    rcx, rcy, _rfh = ref
     cap = cv2.VideoCapture(str(src))
     tmp = dst.with_name(dst.stem + ".noaudio.avi")
     writer = None
@@ -517,11 +572,15 @@ def normalise_piece(src, dst, track_smooth, ref, fill=(0.0, 0.0, 0.0)):
         if writer is None:
             H, W = f.shape[:2]
             writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"MJPG"), 25, (W, H))
-        cx, cy, fh = track_smooth[min(i, len(track_smooth) - 1)]
-        sc = rfh / fh
-        M = np.array([[sc, 0, rcx - sc * cx], [0, sc, rcy - sc * cy]], dtype=np.float32)
-        writer.write(cv2.warpAffine(f, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
-                                    borderValue=tuple(float(c) for c in fill)))
+        cx, cy, _fh = track_smooth[min(i, len(track_smooth) - 1)]
+        dx = correction_shift(rcx, cx)
+        dy = correction_shift(rcy, cy)
+        M = np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float32)
+        shifted = cv2.warpAffine(f, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                                 borderValue=tuple(float(c) for c in fill))
+        x0, y0 = int(round(NORM_MARGIN * W)), int(round(NORM_MARGIN * H))
+        cropped = shifted[y0:H - y0, x0:W - x0]
+        writer.write(cv2.resize(cropped, (W, H), interpolation=cv2.INTER_LINEAR))
         i += 1
     cap.release()
     if writer is not None:
@@ -827,16 +886,18 @@ def main():
     # 5. Face normalisation: every frame of every piece is warped to one reference face position and size.
     tracks = {}
     for i, pf in enumerate(piece_files):
-        tracks[i] = smooth_track(track_all(pf))
+        tracks[i] = smooth_track(track_all(pf), window=NORM_SMOOTH_FRAMES)
     valid = np.concatenate([t[~np.isnan(t).any(axis=1)] for t in tracks.values()])
     ref = (float(np.median(valid[:, 0])), float(np.median(valid[:, 1])), float(np.median(valid[:, 2])))
     report["face_reference"] = {"cx": round(ref[0], 1), "cy": round(ref[1], 1), "face_height_px": round(ref[2], 1)}
     norm_files = []
     for i, pf in enumerate(piece_files):
-        # The key includes the fill version, so normalised pieces made with the old edge copying are not reused.
-        nf = work / f"norm-{pf.stem}-{sha(list(ref), 'bgfill-v2')}.mp4"
+        # The key holds the reference and every normalisation setting, so older pieces (other crop, shift or size) are not reused.
+        nf = work / f"norm-{pf.stem}-{normalise_key(ref)}.mp4"
         if not cc.reuse_cached(FF, nf, "video", expected_s=media_duration(pf)):
             normalise_piece(pf, nf, tracks[i], ref, fill=background_colour(pf))
+        share, base = check_flat_edges(nf, pf)
+        report.setdefault("flat_edge_share", {})[str(i)] = {"normalised": round(share, 4), "source": round(base, 4)}
         norm_files.append(nf)
     print(f"Normalised {len(norm_files)} pieces to face centre ({ref[0]:.0f}, {ref[1]:.0f}), face height {ref[2]:.0f} px", flush=True)
 
