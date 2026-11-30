@@ -207,8 +207,17 @@ export function TrainerVideoPanel({
   if (!user || !loaded || !trainer) return null;
   // Only a team trainer that makes videos gets this box. Everything else on the Package tab is unchanged.
   if (!trainer.team_id || trainer.animation_mode !== "video") return null;
-  // The box belongs to the trainer's team: someone outside it sees nothing.
-  if (teamId !== trainer.team_id) return null;
+  // The box belongs to the trainer's team. Someone outside it is told why, instead of seeing nothing.
+  if (teamId !== trainer.team_id) {
+    return (
+      <section className="rounded-xl border p-4">
+        <p className="text-[14px] font-semibold">Trainer video: {trainer.name}</p>
+        <p className="mt-1 text-[12px] text-muted-foreground">
+          You are not in this trainer's team, so its videos are not available to you.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-4 rounded-xl border p-4">

@@ -75,13 +75,21 @@ describe("the Package tab box is only for team video trainers", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("shows nothing to someone outside the trainer's team", async () => {
+  it("tells someone outside the trainer's team why the box is not there", async () => {
     hoisted.rows.team_members = [{ team_id: "team-2", role: "creator" }];
     hoisted.rows.custom_trainers = [VIDEO_TRAINER];
     hoisted.consent = true;
-    const { container } = renderPanel("t-1");
-    await new Promise((r) => setTimeout(r, 0));
-    expect(container.innerHTML).toBe("");
+    renderPanel("t-1");
+    await waitFor(() => expect(screen.getByText(/You are not in this trainer's team/)).toBeTruthy());
+    expect(screen.queryByText("Generate trainer video")).toBeNull();
+  });
+
+  it("tells a user with no team the same thing", async () => {
+    hoisted.rows.team_members = [];
+    hoisted.rows.custom_trainers = [VIDEO_TRAINER];
+    hoisted.consent = true;
+    renderPanel("t-1");
+    await waitFor(() => expect(screen.getByText(/You are not in this trainer's team/)).toBeTruthy());
   });
 });
 
