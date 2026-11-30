@@ -41,16 +41,22 @@ export function scriptMinutesLine(script: string): string {
 }
 
 /**
- * Cleans one line of narration for the voice. It removes only (a) a speaker label at the start of the line ("Narrator:",
- * "Trainer:", "Speaker:") and (b) square-bracket stage directions such as [pause] or [show chart]. A line with neither is
- * returned exactly as it is, and parentheses are never touched.
+ * Cleans one line of narration for the voice. It removes only:
+ * (a) a speaker label at the start of the line ("Narrator:", "Trainer:", "Speaker:"), and
+ * (b) the same label straight after a sentence end (". ", "! ", "? "), e.g. "Stay calm. Narrator: Welcome".
+ * The mid-text label must be capitalised, so "the narrator: he said" is left alone. Square-bracket stage directions
+ * such as [pause] are removed too. Parentheses and all other text are never touched.
  */
+const MID_TEXT_LABEL_TEST = /[.!?]\s+(Narrator|Trainer|Speaker)\s*:/;
+const MID_TEXT_LABEL = /([.!?])(\s+)(Narrator|Trainer|Speaker)\s*:\s*/g;
+
 export function cleanNarrationLine(line: string): string {
   const hadBrackets = /\[[^\]]*\]/.test(line);
-  const hadLabel = /^\s*(narrator|trainer|speaker)\s*:/i.test(line);
+  const hadLabel = /^\s*(narrator|trainer|speaker)\s*:/i.test(line) || MID_TEXT_LABEL_TEST.test(line);
   if (!hadBrackets && !hadLabel) return line;
   let out = line.replace(/\[[^\]]*\]/g, "");
   out = out.replace(/^\s*(narrator|trainer|speaker)\s*:\s*/i, "");
+  out = out.replace(MID_TEXT_LABEL, "$1$2");
   return (hadBrackets ? out.replace(/[ \t]{2,}/g, " ") : out).trim();
 }
 

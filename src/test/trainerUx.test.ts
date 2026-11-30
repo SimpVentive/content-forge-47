@@ -115,6 +115,24 @@ describe("narration cleaning", () => {
     expect(cleanNarrationLine("She said Narrator: hello.")).toBe("She said Narrator: hello.");
   });
 
+  it("removes the label after a sentence end (the probe example)", () => {
+    const probe = "Adaptability matters here. [PAUSE 2s] Stay calm. Visual: a desk with a laptop. [VISUAL: slide one] Narrator: Welcome to the module. (Pause for a moment.) Next point follows.";
+    expect(cleanNarrationLine(probe)).toBe("Adaptability matters here. Stay calm. Visual: a desk with a laptop. Welcome to the module. (Pause for a moment.) Next point follows.");
+  });
+
+  it("removes a capitalised label after ! or ? too", () => {
+    expect(cleanNarrationLine("Ready? Trainer: Yes! Speaker: Go on.")).toBe("Ready? Yes! Go on.");
+  });
+
+  it("leaves a lowercase 'narrator:' mid-sentence unchanged", () => {
+    expect(cleanNarrationLine("the narrator: he said, and left.")).toBe("the narrator: he said, and left.");
+    expect(cleanNarrationLine("It was clear. the narrator: he said.")).toBe("It was clear. the narrator: he said.");
+  });
+
+  it("leaves a capitalised label mid-sentence (no sentence end before it) unchanged", () => {
+    expect(cleanNarrationLine("The narrator: he said, and left.")).toBe("The narrator: he said, and left.");
+  });
+
   it("cleans line by line and drops lines that become empty", () => {
     expect(cleanNarration("Narrator: One.\n[pause]\nTrainer: Two (really).")).toBe("One.\nTwo (really).");
   });
