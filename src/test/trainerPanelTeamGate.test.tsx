@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 // The trainer panel shows nothing to a user who is not in a team. Its only team lookup is the team_members query.
 const rows: Record<string, unknown[]> = {};
@@ -31,7 +32,7 @@ beforeEach(() => {
 describe("TrainerVideoPanel team gate", () => {
   it("renders nothing for a user who is not in a team", async () => {
     rows.team_members = [];
-    const { container } = render(<TrainerVideoPanel moduleTitle="Module 1" />);
+    const { container } = render(<MemoryRouter><TrainerVideoPanel moduleTitle="Module 1" /></MemoryRouter>);
     await waitFor(() => expect(supabase.from).toHaveBeenCalledWith("team_members"));
     await new Promise((r) => setTimeout(r, 0));
     expect(container.innerHTML).toBe("");
@@ -41,8 +42,18 @@ describe("TrainerVideoPanel team gate", () => {
 
   it("renders the panel for a user who is in a team", async () => {
     rows.team_members = [{ team_id: "team-1", role: "member" }];
-    render(<TrainerVideoPanel moduleTitle="Module 1" />);
+    render(<MemoryRouter><TrainerVideoPanel moduleTitle="Module 1" /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText("Trainer video")).toBeTruthy());
     expect(screen.queryByText(/not in a team/i)).toBeNull();
+  });
+
+  it("links to the trainer setup page and explains an empty trainer list", async () => {
+    rows.team_members = [{ team_id: "team-1", role: "member" }];
+    rows.custom_trainers = [];
+    render(<MemoryRouter><TrainerVideoPanel moduleTitle="Module 1" /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText("Manage trainers")).toBeTruthy());
+    expect(screen.getByText("Manage trainers").closest("a")?.getAttribute("href")).toBe("/trainers");
+    expect(screen.getByText(/No trainer is attached to this team yet/)).toBeTruthy();
+    expect(screen.queryByText("Trainer setup")).toBeNull();
   });
 });

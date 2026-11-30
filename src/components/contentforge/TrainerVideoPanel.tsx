@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { TrainerSetup } from "./TrainerSetup";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
 
@@ -71,7 +71,6 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
   const [script, setScript] = useState(initialScript);
   const [busy, setBusy] = useState(false);
   const [proofUrl, setProofUrl] = useState<string | null>(null);
-  const [showSetup, setShowSetup] = useState(false);
 
   const latest = jobs[0] ?? null;
   const estimate = useMemo(() => estimateUsd(script), [script]);
@@ -173,10 +172,12 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
         </p>
       </div>
 
-      <button type="button" onClick={() => setShowSetup((v) => !v)} className="rounded-md border px-3 py-2 text-[12px]">
-        {showSetup ? "Hide trainer setup" : "Trainer setup"}
-      </button>
-      {showSetup && <TrainerSetup userId={user.id} teamId={teamId} />}
+      <Link to="/trainers" className="text-[12px] underline">Manage trainers</Link>
+      {trainers.length === 0 && (
+        <p className="rounded-md bg-muted px-3 py-2 text-[12px]">
+          No trainer is attached to this team yet. Add one on the Manage trainers page, then it appears here.
+        </p>
+      )}
 
       {teamId && (
         <>
