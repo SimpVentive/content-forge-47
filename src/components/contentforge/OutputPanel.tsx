@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { VoicePreview } from "./VoicePreview";
 import { SlidePreview } from "./SlidePreview";
 import { InfographicPreview } from "./InfographicPreview";
-import { LearnerPreview } from "./LearnerPreview";
+import { LearnerPreview, buildSlides, buildSlideNarration } from "./LearnerPreview";
 import { VideosTab, InsertedVideo } from "./VideosTab";
 import { NarrativeFlipbook } from "./NarrativeFlipbook";
 import { TrainerVideoPanel } from "./TrainerVideoPanel";
@@ -276,11 +276,18 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
     runQA();
   }, [raw, archRaw, visualRaw]);
 
+  // The narration of every slide, in slide order: the same text the learner preview speaks. Used by the trainer video.
+  const narrationSlides = React.useMemo(() => {
+    const maxLines = slideLayout?.maxLines ?? 10;
+    const { slides } = buildSlides(rawOutputs, insertedVideos, courseDuration, maxLines, assessmentIntensity ?? "standard");
+    return slides.map((s) => ({ moduleIndex: s.moduleIndex, moduleTitle: s.moduleTitle, text: buildSlideNarration(s, maxLines) }));
+  }, [rawOutputs, insertedVideos, courseDuration, slideLayout, assessmentIntensity]);
+
   if (!data) return <pre className="text-[13px] text-foreground/90 whitespace-pre-wrap leading-[1.7]">{raw}</pre>;
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <TrainerVideoPanel moduleTitle={courseTitle} initialScript={rawOutputs.writer || ""} />
+      <TrainerVideoPanel moduleTitle={courseTitle} narrationSlides={narrationSlides} />
       {/* Learner Preview Modal */}
       {showLearnerPreview && (
         <LearnerPreview

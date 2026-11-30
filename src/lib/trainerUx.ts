@@ -40,16 +40,6 @@ export function scriptMinutesLine(script: string): string {
   return `About ${minutes.toFixed(1)} minutes`;
 }
 
-/** The script for the trainer: the words only. Stage notes in brackets and "Visual:" lines are removed; "Narrator:" is dropped. */
-export function narrationFromScript(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => !/^\s*visual\s*:/i.test(line))
-    .map((line) => line.replace(/\[[^\]]*\]/g, "").replace(/^\s*narrator\s*:\s*/i, "").replace(/[ \t]+/g, " ").trim())
-    .filter((line) => line.length > 0)
-    .join("\n");
-}
-
 export const PROGRESS_STEPS = ["Voice", "Lip-sync", "Checking", "Ready for review"] as const;
 
 export type StepState = "done" | "active" | "todo";

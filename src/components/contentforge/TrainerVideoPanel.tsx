@@ -11,7 +11,6 @@ import {
   canManageVideos,
   costLine,
   jobStatusLine,
-  narrationFromScript,
   overCap,
   progressSteps,
   scriptMinutesLine,
@@ -47,6 +46,9 @@ type Job = {
 };
 
 const POLL_MS = 10000;
+
+/** One slide's narration, from the course (the same text the learner preview speaks). */
+export type NarrationSlide = { moduleIndex: number; moduleTitle: string; text: string };
 const RECENT_JOBS = 5;
 
 async function invokeMessage(error: { message?: string; context?: unknown }): Promise<string> {
@@ -63,7 +65,7 @@ async function invokeMessage(error: { message?: string; context?: unknown }): Pr
 }
 
 /** Module page panel, in three steps: pick a trainer, check the script, review the video. */
-export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleTitle: string; initialScript?: string }) {
+export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { moduleTitle: string; narrationSlides?: NarrationSlide[] }) {
   const { user } = useAuth();
   const [loaded, setLoaded] = useState(false);
   const [teamId, setTeamId] = useState<string | null>(null);
@@ -71,7 +73,31 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
   const [trainers, setTrainers] = useState<Trainer[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [trainerId, setTrainerId] = useState("");
-  const [script, setScript] = useState(() => narrationFromScript(initialScript));
+  // What to narrate: one module (the first by default) or the whole course. The text is read-only until "Edit text".
+  const modules = useMemo(() => {
+    const seen = new Map<number, string>();
+    for (const s of narrationSlides) if (s.text.trim() && !seen.has(s.moduleIndex)) seen.set(s.moduleIndex, s.moduleTitle);
+    return [...seen.entries()].map(([index, title]) => ({ index, title }));
+  }, [narrationSlides]);
+  const [scope, setScope] = useState<"module" | "course">("module");
+  const [moduleIndex, setModuleIndex] = useState<number | null>(null);
+  const chosenModule = moduleIndex ?? modules[0]?.index ?? null;
+  const generatedText = useMemo(
+    () => narrationSlides
+      .filter((s) => (scope === "course" || s.moduleIndex === chosenModule) && s.text.trim())
+      .map((s) => s.text.trim())
+      .join(" "),
+    [narrationSlides, scope, chosenModule],
+  );
+  const [editing, setEditing] = useState(false);
+  const [edited, setEdited] = useState<string | null>(null);
+  const script = edited ?? generatedText;
+  function changeScope(next: "module" | "course", nextModule?: number) {
+    setScope(next);
+    if (nextModule !== undefined) setModuleIndex(nextModule);
+    setEdited(null);
+    setEditing(false);
+  }
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState<{ jobId: string; url: string } | null>(null);
 
@@ -222,23 +248,51 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
         )}
       </div>
 
-      {/* Step 2: the script */}
+      {/* Step 2: what the trainer says */}
       <div className="space-y-2">
-        <p className="text-[13px] font-semibold">2. Check the script</p>
-        <textarea
-          value={script}
-          onChange={(e) => setScript(e.target.value)}
-          rows={6}
-          disabled={!selected}
-          className="w-full rounded-md border px-2 py-2 text-sm"
-          placeholder="The words the trainer will say"
-        />
+        <p className="text-[13px] font-semibold">2. What the trainer says</p>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <label className="font-semibold" htmlFor="narration-scope">Narrate</label>
+          <select
+            id="narration-scope"
+            value={scope === "course" ? "course" : String(chosenModule ?? "")}
+            onChange={(e) => e.target.value === "course" ? changeScope("course") : changeScope("module", Number(e.target.value))}
+            className="rounded-md border px-2 py-1 text-[12px]"
+          >
+            {modules.map((m) => <option key={m.index} value={m.index}>This module: {m.title}</option>)}
+            {modules.length > 1 && <option value="course">The whole course</option>}
+          </select>
+        </div>
+
+        <div className="rounded-md border bg-muted/30 p-3">
+          {editing ? (
+            <textarea
+              aria-label="Narration text"
+              value={script}
+              onChange={(e) => setEdited(e.target.value)}
+              rows={8}
+              className="w-full rounded-md border px-2 py-2 text-sm"
+            />
+          ) : script.trim() ? (
+            <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{script}</p>
+          ) : (
+            <p className="text-[12px] text-muted-foreground">No narration text found for this choice.</p>
+          )}
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="mt-2 text-[11px] underline text-muted-foreground"
+          >
+            {editing ? "Done editing" : "Edit text"}
+          </button>
+        </div>
+
         <p className="text-[12px] text-muted-foreground">
           {scriptMinutesLine(script)}. {costLine(estimate)}.
         </p>
         {overCap(estimate) && (
           <p className="rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
-            This script costs more than ${TRAINER_JOB_CAP_USD}, the most one video can cost. Shorten it to make the video.
+            This narration costs more than ${TRAINER_JOB_CAP_USD}, the most one video can cost. Choose one module, or shorten the text.
           </p>
         )}
         {manage ? (

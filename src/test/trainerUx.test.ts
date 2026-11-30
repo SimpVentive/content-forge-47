@@ -6,7 +6,6 @@ import {
   costLine,
   failureReason,
   jobStatusLine,
-  narrationFromScript,
   overCap,
   progressSteps,
   scriptMinutesLine,
@@ -43,18 +42,7 @@ describe("cost and cap", () => {
   });
 });
 
-describe("script for the trainer", () => {
-  it("keeps the words and drops stage notes", () => {
-    const script = [
-      "Visual: a desk with a laptop",
-      "Narrator: Welcome to the module.",
-      "[VISUAL: slide one] Adaptability matters [PAUSE 2s].",
-      "",
-      "Narrator: Let us begin.",
-    ].join("\n");
-    expect(narrationFromScript(script)).toBe("Welcome to the module.\nAdaptability matters .\nLet us begin.");
-  });
-
+describe("minutes", () => {
   it("gives the length in minutes", () => {
     expect(scriptMinutesLine("")).toBe("No script yet");
     // 150 words is one minute at the estimate's pace.
