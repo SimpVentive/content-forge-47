@@ -82,3 +82,19 @@ describe("team trainers use the full readiness rule", () => {
     expect(onSelect).toHaveBeenCalledWith("t4");
   });
 });
+
+describe("team photo trainers keep the voice-only rule", () => {
+  it("a team photo trainer with a ready voice, no clips and no consent is selectable", () => {
+    const onSelect = grid([{ ...base, id: "p1", name: "Photo Team", voice_id: "vx", voice_status: "ready", base_clip_count: 0, team_id: "team-1", consent: false, animation_mode: "photos" }]);
+    expect(screen.getByText("Option 2 · photos · AI-generated")).toBeTruthy();
+    fireEvent.click(screen.getByText("Photo Team"));
+    expect(onSelect).toHaveBeenCalledWith("p1");
+  });
+
+  it("a team video trainer with the same facts is not selectable", () => {
+    const onSelect = grid([{ ...base, id: "v1", name: "Video Team", voice_id: "vx", voice_status: "ready", base_clip_count: 0, team_id: "team-1", consent: false, animation_mode: "video" }]);
+    expect(screen.getByText("Needs consent. Ask the trainer's owner to record it.")).toBeTruthy();
+    fireEvent.click(screen.getByText("Video Team"));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});

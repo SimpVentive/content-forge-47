@@ -40,6 +40,29 @@ export function scriptMinutesLine(script: string): string {
   return `About ${minutes.toFixed(1)} minutes`;
 }
 
+/**
+ * Cleans one line of narration for the voice. It removes only (a) a speaker label at the start of the line ("Narrator:",
+ * "Trainer:", "Speaker:") and (b) square-bracket stage directions such as [pause] or [show chart]. A line with neither is
+ * returned exactly as it is, and parentheses are never touched.
+ */
+export function cleanNarrationLine(line: string): string {
+  const hadBrackets = /\[[^\]]*\]/.test(line);
+  const hadLabel = /^\s*(narrator|trainer|speaker)\s*:/i.test(line);
+  if (!hadBrackets && !hadLabel) return line;
+  let out = line.replace(/\[[^\]]*\]/g, "");
+  out = out.replace(/^\s*(narrator|trainer|speaker)\s*:\s*/i, "");
+  return (hadBrackets ? out.replace(/[ \t]{2,}/g, " ") : out).trim();
+}
+
+/** The narration text for the voice: each line cleaned, empty lines dropped. */
+export function cleanNarration(text: string): string {
+  return text
+    .split("\n")
+    .map(cleanNarrationLine)
+    .filter((line) => line.trim().length > 0)
+    .join("\n");
+}
+
 export const PROGRESS_STEPS = ["Voice", "Lip-sync", "Checking", "Ready for review"] as const;
 
 export type StepState = "done" | "active" | "todo";

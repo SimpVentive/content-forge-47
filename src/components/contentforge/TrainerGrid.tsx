@@ -46,8 +46,8 @@ export function TrainerGrid({ selectedId, onSelect, customTrainers, customPhotoU
         const selected = selectedId === trainer.id;
         const voiceReady = trainer.voice_status === "ready";
         const processing = trainer.voice_status === "processing" || retryingVoiceId === trainer.id;
-        // Team trainers need consent, a voice and base clips. Other custom trainers use the voice alone, as before.
-        const readiness = trainer.team_id
+        // Team video trainers need consent, a voice and base clips. Everything else (no team, or photos) uses the voice alone, as before.
+        const readiness = trainer.team_id && (trainer.animation_mode ?? "video") === "video"
           ? trainerReadiness({ consent: trainer.consent === true, voice_status: trainer.voice_status, base_clip_count: trainer.base_clip_count ?? 0 })
           : null;
         const ready = readiness ? readiness.ready : voiceReady;

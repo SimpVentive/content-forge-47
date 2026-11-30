@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   MEMBER_NOTE,
+  cleanNarration,
+  cleanNarrationLine,
   TRAINER_JOB_CAP_USD,
   canManageVideos,
   costLine,
@@ -85,5 +87,35 @@ describe("who can act", () => {
     expect(canManageVideos("member")).toBe(false);
     expect(canManageVideos(null)).toBe(false);
     expect(MEMBER_NOTE).toBe("Only creators and admins can start or approve a video.");
+  });
+});
+
+describe("narration cleaning", () => {
+  it("removes a speaker label at the start of a line", () => {
+    expect(cleanNarrationLine("Narrator: Welcome to the module.")).toBe("Welcome to the module.");
+    expect(cleanNarrationLine("Trainer: Let us begin.")).toBe("Let us begin.");
+  });
+
+  it("removes square-bracket stage directions", () => {
+    expect(cleanNarrationLine("[pause] Adaptability matters [show chart] here.")).toBe("Adaptability matters here.");
+    expect(cleanNarrationLine("Welcome [pause] to the module.")).toBe("Welcome to the module.");
+  });
+
+  it("leaves a normal sentence with parentheses exactly as it is", () => {
+    const sentence = "The rule (see page 3) applies (always), even (rarely) today.";
+    expect(cleanNarrationLine(sentence)).toBe(sentence);
+    expect(cleanNarration(sentence)).toBe(sentence);
+  });
+
+  it("keeps parentheses next to a stage direction", () => {
+    expect(cleanNarrationLine("Keep calm (really) [pause] now.")).toBe("Keep calm (really) now.");
+  });
+
+  it("leaves a speaker word in the middle of a sentence alone", () => {
+    expect(cleanNarrationLine("She said Narrator: hello.")).toBe("She said Narrator: hello.");
+  });
+
+  it("cleans line by line and drops lines that become empty", () => {
+    expect(cleanNarration("Narrator: One.\n[pause]\nTrainer: Two (really).")).toBe("One.\nTwo (really).");
   });
 });

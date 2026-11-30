@@ -9,6 +9,7 @@ import {
   PROGRESS_STEPS,
   TRAINER_JOB_CAP_USD,
   canManageVideos,
+  cleanNarration,
   costLine,
   jobStatusLine,
   overCap,
@@ -99,8 +100,9 @@ export function TrainerVideoPanel({
   const chosenModule = moduleIndex ?? modules[0]?.index ?? null;
   const generatedText = useMemo(
     () => narrationSlides
-      .filter((s) => s.moduleIndex === chosenModule && s.text.trim())
-      .map((s) => s.text.trim())
+      .filter((s) => s.moduleIndex === chosenModule)
+      .map((s) => cleanNarration(s.text).trim())
+      .filter((text) => text.length > 0)
       .join(" "),
     [narrationSlides, chosenModule],
   );

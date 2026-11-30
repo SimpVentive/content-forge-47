@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { supabase } from "@/lib/supabase";
 
 // The panel reads team_members, custom_trainers and module_jobs, and asks trainer_has_consent() for the course trainer.
 const hoisted = vi.hoisted(() => ({
@@ -168,5 +169,19 @@ describe("the box for a team video trainer", () => {
     renderPanel("t-1");
     await waitFor(() => expect(screen.getByText("Manage trainers")).toBeTruthy());
     expect(screen.getByText("Manage trainers").closest("a")?.getAttribute("href")).toBe("/trainers");
+  });
+});
+
+describe("the preview is exactly the text that is sent", () => {
+  it("cleans the narration and sends the same text to the job", async () => {
+    hoisted.rows.team_members = [{ team_id: "team-1", role: "creator" }];
+    hoisted.rows.custom_trainers = [{ id: "t-1", name: "Harish", team_id: "team-1", animation_mode: "video", voice_status: "ready", base_clip_count: 2 }];
+    hoisted.consent = true;
+    renderPanel("t-1", [{ moduleIndex: 0, moduleTitle: "Module one", text: "Narrator: Welcome [pause] here (and there)." }]);
+    await waitFor(() => expect(screen.getByText("Welcome here (and there).")).toBeTruthy());
+    fireEvent.click(screen.getByText("Generate trainer video"));
+    await waitFor(() => expect(supabase.functions.invoke).toHaveBeenCalledWith("module-job-create", {
+      body: { team_id: "team-1", trainer_id: "t-1", script_text: "Welcome here (and there)." },
+    }));
   });
 });
