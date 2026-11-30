@@ -287,7 +287,7 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <TrainerVideoPanel moduleTitle={courseTitle} narrationSlides={narrationSlides} />
+      <TrainerVideoPanel moduleTitle={courseTitle} trainerId={avatarTrainerId} narrationSlides={narrationSlides} />
       {/* Learner Preview Modal */}
       {showLearnerPreview && (
         <LearnerPreview

@@ -24,9 +24,11 @@ const db = supabase as unknown as {
   rpc: (fn: string, args: Record<string, unknown>) => any;
 };
 
-type Trainer = {
+type CourseTrainer = {
   id: string;
   name: string;
+  team_id: string | null;
+  animation_mode?: "video" | "photos";
   /** From trainer_has_consent() (not a column on the trainer). */
   consent: boolean;
   voice_status: string;
@@ -46,10 +48,10 @@ type Job = {
 };
 
 const POLL_MS = 10000;
+const RECENT_JOBS = 5;
 
 /** One slide's narration, from the course (the same text the learner preview speaks). */
 export type NarrationSlide = { moduleIndex: number; moduleTitle: string; text: string };
-const RECENT_JOBS = 5;
 
 async function invokeMessage(error: { message?: string; context?: unknown }): Promise<string> {
   const context = error.context as { json?: () => Promise<unknown> } | undefined;
@@ -64,48 +66,57 @@ async function invokeMessage(error: { message?: string; context?: unknown }): Pr
   return error.message || "The request failed.";
 }
 
-/** Module page panel, in three steps: pick a trainer, check the script, review the video. */
-export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { moduleTitle: string; narrationSlides?: NarrationSlide[] }) {
+/**
+ * The Package tab's trainer video box. It shows only when the course's trainer is a team trainer that makes videos
+ * (animation_mode "video"). Predefined avatars, custom trainers without a team, and photo trainers show nothing here.
+ * The trainer itself is chosen in the course's trainer grid, not here.
+ */
+export function TrainerVideoPanel({
+  moduleTitle,
+  trainerId,
+  narrationSlides = [],
+}: {
+  moduleTitle: string;
+  trainerId?: string | null;
+  narrationSlides?: NarrationSlide[];
+}) {
   const { user } = useAuth();
   const [loaded, setLoaded] = useState(false);
   const [teamId, setTeamId] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
-  const [trainers, setTrainers] = useState<Trainer[]>([]);
+  const [trainer, setTrainer] = useState<CourseTrainer | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [trainerId, setTrainerId] = useState("");
-  // What to narrate: one module (the first by default) or the whole course. The text is read-only until "Edit text".
+  const [busy, setBusy] = useState(false);
+  const [proof, setProof] = useState<{ jobId: string; url: string } | null>(null);
+
+  // What to narrate: one module (the first by default). The text is read-only until "Edit text".
   const modules = useMemo(() => {
     const seen = new Map<number, string>();
     for (const s of narrationSlides) if (s.text.trim() && !seen.has(s.moduleIndex)) seen.set(s.moduleIndex, s.moduleTitle);
     return [...seen.entries()].map(([index, title]) => ({ index, title }));
   }, [narrationSlides]);
-  const [scope, setScope] = useState<"module" | "course">("module");
   const [moduleIndex, setModuleIndex] = useState<number | null>(null);
   const chosenModule = moduleIndex ?? modules[0]?.index ?? null;
   const generatedText = useMemo(
     () => narrationSlides
-      .filter((s) => (scope === "course" || s.moduleIndex === chosenModule) && s.text.trim())
+      .filter((s) => s.moduleIndex === chosenModule && s.text.trim())
       .map((s) => s.text.trim())
       .join(" "),
-    [narrationSlides, scope, chosenModule],
+    [narrationSlides, chosenModule],
   );
   const [editing, setEditing] = useState(false);
   const [edited, setEdited] = useState<string | null>(null);
   const script = edited ?? generatedText;
-  function changeScope(next: "module" | "course", nextModule?: number) {
-    setScope(next);
-    if (nextModule !== undefined) setModuleIndex(nextModule);
+  function changeModule(next: number) {
+    setModuleIndex(next);
     setEdited(null);
     setEditing(false);
   }
-  const [busy, setBusy] = useState(false);
-  const [proof, setProof] = useState<{ jobId: string; url: string } | null>(null);
 
   const manage = canManageVideos(role);
   const estimate = useMemo(() => estimateUsd(script), [script]);
   const activeJobs = jobs.filter((j) => j.status === "queued" || j.status === "generating").length;
-  const selected = trainers.find((t) => t.id === trainerId) ?? null;
-  const trainerName = (id: string) => trainers.find((t) => t.id === id)?.name ?? "Trainer";
+  const readiness = trainer ? trainerReadiness(trainer) : null;
 
   const loadTeam = useCallback(async () => {
     if (!user) return;
@@ -116,55 +127,57 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
     setLoaded(true);
   }, [user]);
 
-  const loadTrainersAndJobs = useCallback(async () => {
-    if (!teamId) return;
-    const [{ data: t }, { data: j }] = await Promise.all([
-      db.from("custom_trainers").select("id, name, voice_status, base_clip_count")
-        .eq("team_id", teamId).is("deleted_at", null).order("name"),
-      db.from("module_jobs")
-        .select("id, status, progress, error, estimate_usd, cost_usd, created_at, trainer_id, proof_path")
-        .eq("team_id", teamId).order("created_at", { ascending: false }).limit(RECENT_JOBS),
-    ]);
-    const rows = (t as Omit<Trainer, "consent">[]) ?? [];
-    const withConsent: Trainer[] = await Promise.all(rows.map(async (row) => {
-      const { data: has } = await db.rpc("trainer_has_consent", { p_trainer_id: row.id });
-      return { ...row, consent: has === true };
-    }));
-    setTrainers(withConsent);
+  const loadTrainerAndJobs = useCallback(async () => {
+    if (!trainerId) return;
+    const { data: rows } = await db.from("custom_trainers")
+      .select("id, name, team_id, animation_mode, voice_status, base_clip_count")
+      .eq("id", trainerId).is("deleted_at", null).limit(1);
+    const row = (rows as Omit<CourseTrainer, "consent">[] | null)?.[0] ?? null;
+    if (!row) {
+      setTrainer(null);
+      return;
+    }
+    const { data: has } = await db.rpc("trainer_has_consent", { p_trainer_id: row.id });
+    setTrainer({ ...row, consent: has === true });
+    if (!row.team_id) return;
+    const { data: j } = await db.from("module_jobs")
+      .select("id, status, progress, error, estimate_usd, cost_usd, created_at, trainer_id, proof_path")
+      .eq("team_id", row.team_id).eq("trainer_id", row.id)
+      .order("created_at", { ascending: false }).limit(RECENT_JOBS);
     setJobs((j as Job[]) ?? []);
-  }, [teamId]);
+  }, [trainerId]);
 
   useEffect(() => { void loadTeam(); }, [loadTeam]);
-  useEffect(() => { void loadTrainersAndJobs(); }, [loadTrainersAndJobs]);
+  useEffect(() => { void loadTrainerAndJobs(); }, [loadTrainerAndJobs]);
 
-  // Poll while any job is running, so its steps move on without a reload.
+  // Poll while a job is running, so its steps move on without a reload.
   useEffect(() => {
     if (activeJobs === 0) return;
-    const timer = setInterval(() => { void loadTrainersAndJobs(); }, POLL_MS);
+    const timer = setInterval(() => { void loadTrainerAndJobs(); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [activeJobs, loadTrainersAndJobs]);
+  }, [activeJobs, loadTrainerAndJobs]);
 
-  async function startVideo(trainerToUse: Trainer, scriptText: string) {
-    if (!teamId) return;
+  async function startVideo(scriptText: string) {
+    if (!trainer || !trainer.team_id) return;
     const check = canStartJob({
       estimateUsd: estimateUsd(scriptText),
       capUsd: TRAINER_JOB_CAP_USD,
       activeJobsForUser: activeJobs,
-      consentRecorded: trainerToUse.consent,
-      hasBaseClips: trainerToUse.base_clip_count > 0,
+      consentRecorded: trainer.consent,
+      hasBaseClips: trainer.base_clip_count > 0,
       trainerInTeam: true,
       userRole: role,
     });
     if (check.ok === false) return toast.error(check.reason);
-    if (!scriptText.trim()) return toast.error("Add the script for the video first.");
+    if (!scriptText.trim()) return toast.error("There is no narration text for this choice.");
     setBusy(true);
     try {
       const { error } = await supabase.functions.invoke("module-job-create", {
-        body: { team_id: teamId, trainer_id: trainerToUse.id, script_text: scriptText },
+        body: { team_id: trainer.team_id, trainer_id: trainer.id, script_text: scriptText },
       });
       if (error) return toast.error(await invokeMessage(error));
       toast.success("Started. The steps below will update.");
-      await loadTrainersAndJobs();
+      await loadTrainerAndJobs();
     } finally {
       setBusy(false);
     }
@@ -184,83 +197,42 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
       }
       toast.success(action === "approve" ? "Published." : "Rejected.");
       setProof(null);
-      await loadTrainersAndJobs();
+      await loadTrainerAndJobs();
     } finally {
       setBusy(false);
     }
   }
 
-  // Not signed in, or the team is still loading: nothing yet.
-  if (!user || !loaded) return null;
-
-  // Not in a team: say so, once, instead of showing nothing.
-  if (!teamId) {
-    return (
-      <section className="rounded-xl border p-4">
-        <p className="text-[14px] font-semibold">Trainer video</p>
-        <p className="mt-1 text-[12px] text-muted-foreground">
-          You are not in a team yet, so trainer videos are not available. Ask your admin to add you to a team.
-        </p>
-      </section>
-    );
-  }
-
-  const noTrainerReady = trainers.every((t) => !trainerReadiness(t).ready);
+  // Nothing until the team and the course's trainer are known.
+  if (!user || !loaded || !trainer) return null;
+  // Only a team trainer that makes videos gets this box. Everything else on the Package tab is unchanged.
+  if (!trainer.team_id || trainer.animation_mode !== "video") return null;
+  // The box belongs to the trainer's team: someone outside it sees nothing.
+  if (teamId !== trainer.team_id) return null;
 
   return (
-    <section className="space-y-5 rounded-xl border p-4">
+    <section className="space-y-4 rounded-xl border p-4">
       <div>
-        <p className="text-[14px] font-semibold">Trainer video</p>
+        <p className="text-[14px] font-semibold">Trainer video: {trainer.name}</p>
         <p className="text-[12px] text-muted-foreground">
-          A video of your trainer for "{moduleTitle}". Every video is labelled "{AI_LABEL}".
+          A video of {trainer.name} for "{moduleTitle}". Every video is labelled "{AI_LABEL}".
         </p>
-      </div>
-
-      {/* Step 1: pick a trainer */}
-      <div className="space-y-2">
-        <p className="text-[13px] font-semibold">1. Pick a trainer</p>
-        {trainers.length === 0 && (
-          <p className="rounded-md bg-muted px-3 py-2 text-[12px]">
-            No trainer is in your team yet.{" "}
-            {manage ? "Add one on the Manage trainers page." : "Ask your admin to add one."}
-          </p>
-        )}
-        <div className="grid gap-2 sm:grid-cols-2">
-          {trainers.map((t) => {
-            const r = trainerReadiness(t);
-            const chosen = t.id === trainerId;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                disabled={!r.ready}
-                onClick={() => setTrainerId(t.id)}
-                className={`rounded-md border p-3 text-left ${chosen ? "border-indigo-600" : ""} ${r.ready ? "" : "opacity-70"}`}
-              >
-                <p className="text-[13px] font-semibold">{t.name}</p>
-                <p className={`text-[12px] ${r.ready ? "text-emerald-700" : "text-amber-800"}`}>{r.text}</p>
-              </button>
-            );
-          })}
-        </div>
-        {trainers.length > 0 && noTrainerReady && (
-          <p className="text-[12px] text-muted-foreground">No trainer is ready yet. See what each one needs above.</p>
+        {readiness && !readiness.ready && (
+          <p className="mt-1 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">{readiness.text}</p>
         )}
       </div>
 
-      {/* Step 2: what the trainer says */}
+      {/* Narration: pick the module, read the text, make the video */}
       <div className="space-y-2">
-        <p className="text-[13px] font-semibold">2. What the trainer says</p>
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <label className="font-semibold" htmlFor="narration-scope">Narrate</label>
+          <label className="font-semibold" htmlFor="narration-module">Module</label>
           <select
-            id="narration-scope"
-            value={scope === "course" ? "course" : String(chosenModule ?? "")}
-            onChange={(e) => e.target.value === "course" ? changeScope("course") : changeScope("module", Number(e.target.value))}
+            id="narration-module"
+            value={String(chosenModule ?? "")}
+            onChange={(e) => changeModule(Number(e.target.value))}
             className="rounded-md border px-2 py-1 text-[12px]"
           >
-            {modules.map((m) => <option key={m.index} value={m.index}>This module: {m.title}</option>)}
-            {modules.length > 1 && <option value="course">The whole course</option>}
+            {modules.map((m) => <option key={m.index} value={m.index}>{m.title}</option>)}
           </select>
         </div>
 
@@ -276,13 +248,9 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
           ) : script.trim() ? (
             <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{script}</p>
           ) : (
-            <p className="text-[12px] text-muted-foreground">No narration text found for this choice.</p>
+            <p className="text-[12px] text-muted-foreground">This module has no narration text.</p>
           )}
-          <button
-            type="button"
-            onClick={() => setEditing((v) => !v)}
-            className="mt-2 text-[11px] underline text-muted-foreground"
-          >
+          <button type="button" onClick={() => setEditing((v) => !v)} className="mt-2 text-[11px] underline text-muted-foreground">
             {editing ? "Done editing" : "Edit text"}
           </button>
         </div>
@@ -292,14 +260,14 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
         </p>
         {overCap(estimate) && (
           <p className="rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
-            This narration costs more than ${TRAINER_JOB_CAP_USD}, the most one video can cost. Choose one module, or shorten the text.
+            This narration costs more than ${TRAINER_JOB_CAP_USD}, the most one video can cost. Shorten the text or choose a shorter module.
           </p>
         )}
         {manage ? (
           <button
             type="button"
-            onClick={() => selected && startVideo(selected, script)}
-            disabled={busy || !selected || overCap(estimate) || !script.trim()}
+            onClick={() => startVideo(script)}
+            disabled={busy || !readiness?.ready || overCap(estimate) || !script.trim()}
             className="rounded-md bg-indigo-600 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
           >
             {busy ? "Starting..." : "Generate trainer video"}
@@ -309,21 +277,18 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
         )}
       </div>
 
-      {/* Step 3: review and publish */}
+      {/* Progress, review and publish: the last five videos for this trainer */}
       <div className="space-y-2">
-        <p className="text-[13px] font-semibold">3. Review and publish</p>
-        {jobs.length === 0 && <p className="text-[12px] text-muted-foreground">No videos yet for this team.</p>}
+        {jobs.length === 0 && <p className="text-[12px] text-muted-foreground">No videos made for {trainer.name} yet.</p>}
         {jobs.map((job) => {
           const active = job.status === "queued" || job.status === "generating";
           return (
             <div key={job.id} className="space-y-2 rounded-md border p-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-[13px] font-semibold">{trainerName(job.trainer_id)}</p>
+                <p className="text-[13px] font-semibold">{new Date(job.created_at).toLocaleString()}</p>
                 <p className="text-[12px]">{jobStatusLine(job.status, job.error)}</p>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Started {new Date(job.created_at).toLocaleString()} · Estimate ${Number(job.estimate_usd).toFixed(2)}
-              </p>
+              <p className="text-[11px] text-muted-foreground">Estimate ${Number(job.estimate_usd).toFixed(2)}</p>
 
               {active && (
                 <ol className="space-y-1 text-[12px]">
@@ -339,11 +304,11 @@ export function TrainerVideoPanel({ moduleTitle, narrationSlides = [] }: { modul
               {job.status === "failed" && manage && (
                 <button
                   type="button"
-                  disabled={busy || !selected}
-                  onClick={() => selected && startVideo(selected, script)}
+                  disabled={busy || !readiness?.ready || !script.trim()}
+                  onClick={() => startVideo(script)}
                   className="rounded-md border px-3 py-2 text-[12px]"
                 >
-                  Retry with the script above
+                  Retry with the text above
                 </button>
               )}
 
