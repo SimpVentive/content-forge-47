@@ -3,8 +3,7 @@ import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
 import { VOICE_RANGES, checkClipFile, checkVoiceSettings, clipPath } from "@/lib/trainerSetup";
 
-// The generated database types do not include the team columns until the migration is applied and the types are
-// regenerated. Until then, these queries use an untyped handle.
+// The generated database types do not include the team columns yet, so these queries use an untyped handle.
 // Untyped until the generated types include the new function. Consent comes from trainer_has_consent().
 const db = supabase as unknown as {
   from: (table: string) => any;
@@ -22,7 +21,9 @@ type Row = {
   voice_settings: { stability?: number; style?: number } | null;
 };
 
-/** Trainer setup: attach a trainer to the team, upload its base clips, and set its voice values. */
+const COLUMNS = "id, name, team_id, voice_status, base_clip_count, voice_settings";
+
+/** Trainer setup, for creators and admins: attach a trainer to the team, upload its base clips, and set its voice values. */
 export function TrainerSetup({ userId, teamId }: { userId: string; teamId: string | null }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
@@ -31,16 +32,23 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
   const [style, setStyle] = useState<number>(VOICE_RANGES.style.default);
 
   const load = useCallback(async () => {
-    const { data } = await db.from("custom_trainers")
-      .select("id, name, team_id, voice_status, base_clip_count, voice_settings")
-      .eq("owner_user_id", userId).is("deleted_at", null).order("name");
-    const trainers = (data as Omit<Row, "consent">[]) ?? [];
-    const withConsent: Row[] = await Promise.all(trainers.map(async (row) => {
+    // Trainers of the team (visible to every member), plus the owner's own trainers not yet attached, so they can be attached.
+    const [inTeam, own] = await Promise.all([
+      teamId
+        ? db.from("custom_trainers").select(COLUMNS).eq("team_id", teamId).is("deleted_at", null).order("name")
+        : Promise.resolve({ data: [] }),
+      db.from("custom_trainers").select(COLUMNS).eq("owner_user_id", userId).is("team_id", null).is("deleted_at", null).order("name"),
+    ]);
+    const merged = new Map<string, Omit<Row, "consent">>();
+    for (const r of [...((inTeam.data as Omit<Row, "consent">[]) ?? []), ...((own.data as Omit<Row, "consent">[]) ?? [])]) {
+      merged.set(r.id, r);
+    }
+    const withConsent: Row[] = await Promise.all([...merged.values()].map(async (row) => {
       const { data: has } = await db.rpc("trainer_has_consent", { p_trainer_id: row.id });
       return { ...row, consent: has === true };
     }));
-    setRows(withConsent);
-  }, [userId]);
+    setRows(withConsent.sort((a, b) => a.name.localeCompare(b.name)));
+  }, [userId, teamId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -104,8 +112,8 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
     setBusy(true);
     try {
       const { error } = await db.from("custom_trainers").update({ voice_settings: check.settings }).eq("id", selected.id);
-      if (error) return toast.error("The voice settings could not be saved.");
-      toast.success("Voice settings saved.");
+      if (error) return toast.error("The voice values could not be saved.");
+      toast.success("Voice values saved.");
       await load();
     } finally {
       setBusy(false);
@@ -115,10 +123,9 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
   return (
     <section className="space-y-4 rounded-xl border p-4">
       <div>
-        <p className="text-[14px] font-semibold">Trainer setup</p>
+        <p className="text-[14px] font-semibold">Trainers</p>
         <p className="text-[12px] text-muted-foreground">
-          Attach a trainer to your team, upload its base clips (10 to 30 seconds each, MP4), and set its voice values.
-          Generation stays blocked until consent is recorded for the trainer.
+          Add a trainer to your team, upload its short clips, and check its voice. Videos cannot be made until consent is recorded.
         </p>
       </div>
 
@@ -128,15 +135,18 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
           <option value="">Choose a trainer</option>
           {rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
+        {rows.length === 0 && <p className="text-[12px] text-muted-foreground">No trainers yet.</p>}
       </div>
 
       {selected && (
         <div className="space-y-3">
           <ul className="space-y-1 text-[12px]">
-            <li>Voice: {selected.voice_status === "ready" ? "ready" : `not ready (${selected.voice_status})`}</li>
-            <li>Consent recorded: {selected.consent ? "yes" : "no (generation is blocked until it is recorded)"}</li>
-            <li>Base clips uploaded: {selected.base_clip_count}</li>
-            <li>In a team: {selected.team_id ? "yes" : "no"}</li>
+            <li>Voice: {selected.voice_status === "ready" ? "ready" : "not ready yet"}</li>
+            <li>
+              Consent: {selected.consent ? "recorded" : "not recorded yet. Videos cannot be made until it is."}
+            </li>
+            <li>Base clips: {selected.base_clip_count} uploaded</li>
+            <li>In your team: {selected.team_id ? "yes" : "no"}</li>
           </ul>
 
           {!selected.team_id && teamId && (
@@ -146,7 +156,7 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
           )}
 
           <div className="space-y-1">
-            <label className="text-[12px] font-semibold">Base clips (MP4)</label>
+            <label className="text-[12px] font-semibold">Base clips (MP4, 10 to 30 seconds each)</label>
             <input
               type="file"
               accept="video/mp4,.mp4"
@@ -157,22 +167,24 @@ export function TrainerSetup({ userId, teamId }: { userId: string; teamId: strin
             />
           </div>
 
-          <div className="space-y-2">
-            <p className="text-[12px] font-semibold">Voice values</p>
-            <label className="block text-[12px]">
-              Stability ({VOICE_RANGES.stability.min} to {VOICE_RANGES.stability.max})
-              <input type="number" step="0.01" value={stability} onChange={(e) => setStability(Number(e.target.value))}
-                className="ml-2 w-24 rounded-md border px-2 py-1 text-sm" />
-            </label>
-            <label className="block text-[12px]">
-              Style ({VOICE_RANGES.style.min} to {VOICE_RANGES.style.max})
-              <input type="number" step="0.01" value={style} onChange={(e) => setStyle(Number(e.target.value))}
-                className="ml-2 w-24 rounded-md border px-2 py-1 text-sm" />
-            </label>
-            <button type="button" onClick={saveVoice} disabled={busy} className="rounded-md border px-3 py-2 text-[13px]">
-              Save voice values
-            </button>
-          </div>
+          <details className="rounded-md border p-3">
+            <summary className="cursor-pointer text-[12px] font-semibold">Advanced: voice values</summary>
+            <div className="mt-3 space-y-2">
+              <label className="block text-[12px]">
+                How steady the voice sounds ({VOICE_RANGES.stability.min} to {VOICE_RANGES.stability.max})
+                <input type="number" step="0.01" value={stability} onChange={(e) => setStability(Number(e.target.value))}
+                  className="ml-2 w-24 rounded-md border px-2 py-1 text-sm" />
+              </label>
+              <label className="block text-[12px]">
+                How expressive the voice is ({VOICE_RANGES.style.min} to {VOICE_RANGES.style.max})
+                <input type="number" step="0.01" value={style} onChange={(e) => setStyle(Number(e.target.value))}
+                  className="ml-2 w-24 rounded-md border px-2 py-1 text-sm" />
+              </label>
+              <button type="button" onClick={saveVoice} disabled={busy} className="rounded-md border px-3 py-2 text-[13px]">
+                Save voice values
+              </button>
+            </div>
+          </details>
         </div>
       )}
     </section>

@@ -26,6 +26,11 @@ export type CustomTrainer = {
   animation_mode?: "video" | "photos";
   /** Option 2: the saved photo paths by slot (closed, eh, ah, blink, oo). */
   photo_set?: Record<string, string> | null;
+  /** Set for a team trainer. Team trainers need consent and base clips before a course can use them. */
+  team_id?: string | null;
+  base_clip_count?: number | null;
+  /** Only loaded for team trainers, from trainer_has_consent() (consent is not a column). */
+  consent?: boolean;
   created_at: string;
   deleted_at: string | null;
 };
@@ -38,7 +43,11 @@ export function isCustomTrainerId(id: string | null | undefined): boolean {
 }
 
 // The tables come from the migration; the generated Supabase types are refreshed after it is applied.
-const db = () => supabase as unknown as { from: (table: string) => any; storage: any };
+const db = () => supabase as unknown as {
+  from: (table: string) => any;
+  storage: any;
+  rpc: (fn: string, args: Record<string, unknown>) => any;
+};
 
 export async function listCustomTrainers(): Promise<CustomTrainer[]> {
   const { data, error } = await db()
@@ -47,7 +56,13 @@ export async function listCustomTrainers(): Promise<CustomTrainer[]> {
     .is("deleted_at", null)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
-  return (data || []) as CustomTrainer[];
+  const rows = (data || []) as CustomTrainer[];
+  // Team trainers also need their consent. Other trainers are returned exactly as before.
+  await Promise.all(rows.filter((row) => row.team_id).map(async (row) => {
+    const { data: has } = await db().rpc("trainer_has_consent", { p_trainer_id: row.id });
+    row.consent = has === true;
+  }));
+  return rows;
 }
 
 export async function getCustomTrainer(id: string): Promise<CustomTrainer | null> {

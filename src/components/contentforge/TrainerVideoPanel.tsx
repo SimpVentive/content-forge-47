@@ -1,31 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { TrainerSetup } from "./TrainerSetup";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/hooks/useAuth";
+import { AI_LABEL, canReview, canStartJob, estimateUsd, type JobStatus } from "@/lib/moduleJobs";
+import {
+  MEMBER_NOTE,
+  PROGRESS_STEPS,
+  TRAINER_JOB_CAP_USD,
+  canManageVideos,
+  cleanNarration,
+  costLine,
+  jobStatusLine,
+  overCap,
+  progressSteps,
+  scriptMinutesLine,
+  trainerReadiness,
+  type Role,
+} from "@/lib/trainerUx";
 
-// The generated database types do not include the team and job tables until the migration is applied and the
-// types are regenerated. Until then, these queries use an untyped handle. Row shapes are checked by the types below.
-// Untyped until the generated types include the new function and columns. Consent comes from trainer_has_consent().
+// The generated database types do not include the team and job tables yet, so these queries use an untyped handle.
 const db = supabase as unknown as {
   from: (table: string) => any;
   rpc: (fn: string, args: Record<string, unknown>) => any;
 };
-import { useAuth } from "@/hooks/useAuth";
-import {
-  AI_LABEL,
-  canReview,
-  canStartJob,
-  estimateUsd,
-  statusLabel,
-  type JobStatus,
-} from "@/lib/moduleJobs";
 
-type Role = "creator" | "admin" | "member";
-
-type Trainer = {
+type CourseTrainer = {
   id: string;
   name: string;
-  /** Whether consent is recorded, from trainer_has_consent() (not a column on the trainer). */
+  team_id: string | null;
+  animation_mode?: "video" | "photos";
+  /** From trainer_has_consent() (not a column on the trainer). */
   consent: boolean;
   voice_status: string;
   base_clip_count: number;
@@ -43,9 +48,11 @@ type Job = {
   proof_path: string | null;
 };
 
-/** The cap shown to the user. The server enforces the real cap (MODULE_JOB_MAX_USD). */
-const DISPLAYED_CAP_USD = 10;
 const POLL_MS = 10000;
+const RECENT_JOBS = 5;
+
+/** One slide's narration, from the course (the same text the learner preview speaks). */
+export type NarrationSlide = { moduleIndex: number; moduleTitle: string; text: string };
 
 async function invokeMessage(error: { message?: string; context?: unknown }): Promise<string> {
   const context = error.context as { json?: () => Promise<unknown> } | undefined;
@@ -60,25 +67,58 @@ async function invokeMessage(error: { message?: string; context?: unknown }): Pr
   return error.message || "The request failed.";
 }
 
-/** Module page panel: generate a trainer video, see its status, and review it before it is published. */
-export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleTitle: string; initialScript?: string }) {
+/**
+ * The Package tab's trainer video box. It shows only when the course's trainer is a team trainer that makes videos
+ * (animation_mode "video"). Predefined avatars, custom trainers without a team, and photo trainers show nothing here.
+ * The trainer itself is chosen in the course's trainer grid, not here.
+ */
+export function TrainerVideoPanel({
+  moduleTitle,
+  trainerId,
+  narrationSlides = [],
+}: {
+  moduleTitle: string;
+  trainerId?: string | null;
+  narrationSlides?: NarrationSlide[];
+}) {
   const { user } = useAuth();
+  const [loaded, setLoaded] = useState(false);
   const [teamId, setTeamId] = useState<string | null>(null);
   const [role, setRole] = useState<Role | null>(null);
-  const [trainers, setTrainers] = useState<Trainer[]>([]);
+  const [trainer, setTrainer] = useState<CourseTrainer | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [trainerId, setTrainerId] = useState("");
-  const [script, setScript] = useState(initialScript);
   const [busy, setBusy] = useState(false);
-  const [proofUrl, setProofUrl] = useState<string | null>(null);
-  const [showSetup, setShowSetup] = useState(false);
+  const [proof, setProof] = useState<{ jobId: string; url: string } | null>(null);
 
-  const latest = jobs[0] ?? null;
+  // What to narrate: one module (the first by default). The text is read-only until "Edit text".
+  const modules = useMemo(() => {
+    const seen = new Map<number, string>();
+    for (const s of narrationSlides) if (s.text.trim() && !seen.has(s.moduleIndex)) seen.set(s.moduleIndex, s.moduleTitle);
+    return [...seen.entries()].map(([index, title]) => ({ index, title }));
+  }, [narrationSlides]);
+  const [moduleIndex, setModuleIndex] = useState<number | null>(null);
+  const chosenModule = moduleIndex ?? modules[0]?.index ?? null;
+  const generatedText = useMemo(
+    () => narrationSlides
+      .filter((s) => s.moduleIndex === chosenModule)
+      .map((s) => cleanNarration(s.text).trim())
+      .filter((text) => text.length > 0)
+      .join(" "),
+    [narrationSlides, chosenModule],
+  );
+  const [editing, setEditing] = useState(false);
+  const [edited, setEdited] = useState<string | null>(null);
+  const script = edited ?? generatedText;
+  function changeModule(next: number) {
+    setModuleIndex(next);
+    setEdited(null);
+    setEditing(false);
+  }
+
+  const manage = canManageVideos(role);
   const estimate = useMemo(() => estimateUsd(script), [script]);
   const activeJobs = jobs.filter((j) => j.status === "queued" || j.status === "generating").length;
-  const selected = trainers.find((t) => t.id === trainerId) ?? null;
-  const generatable = trainers.filter((t) => t.consent && t.voice_status === "ready" && t.base_clip_count > 0);
-  const noClips = selected !== null && selected.base_clip_count <= 0;
+  const readiness = trainer ? trainerReadiness(trainer) : null;
 
   const loadTeam = useCallback(async () => {
     if (!user) return;
@@ -86,57 +126,60 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
     const first = data?.[0];
     setTeamId(first?.team_id ?? null);
     setRole((first?.role as Role) ?? null);
+    setLoaded(true);
   }, [user]);
 
-  const loadTrainersAndJobs = useCallback(async () => {
-    if (!teamId) return;
-    const [{ data: t }, { data: j }] = await Promise.all([
-      db.from("custom_trainers").select("id, name, voice_status, base_clip_count")
-        .eq("team_id", teamId).is("deleted_at", null).order("name"),
-      db.from("module_jobs")
-        .select("id, status, progress, error, estimate_usd, cost_usd, created_at, trainer_id, proof_path")
-        .eq("team_id", teamId).order("created_at", { ascending: false }).limit(5),
-    ]);
-    const rows = (t as Omit<Trainer, "consent">[]) ?? [];
-    const withConsent: Trainer[] = await Promise.all(rows.map(async (row) => {
-      const { data: has } = await db.rpc("trainer_has_consent", { p_trainer_id: row.id });
-      return { ...row, consent: has === true };
-    }));
-    setTrainers(withConsent);
+  const loadTrainerAndJobs = useCallback(async () => {
+    if (!trainerId) return;
+    const { data: rows } = await db.from("custom_trainers")
+      .select("id, name, team_id, animation_mode, voice_status, base_clip_count")
+      .eq("id", trainerId).is("deleted_at", null).limit(1);
+    const row = (rows as Omit<CourseTrainer, "consent">[] | null)?.[0] ?? null;
+    if (!row) {
+      setTrainer(null);
+      return;
+    }
+    const { data: has } = await db.rpc("trainer_has_consent", { p_trainer_id: row.id });
+    setTrainer({ ...row, consent: has === true });
+    if (!row.team_id) return;
+    const { data: j } = await db.from("module_jobs")
+      .select("id, status, progress, error, estimate_usd, cost_usd, created_at, trainer_id, proof_path")
+      .eq("team_id", row.team_id).eq("trainer_id", row.id)
+      .order("created_at", { ascending: false }).limit(RECENT_JOBS);
     setJobs((j as Job[]) ?? []);
-  }, [teamId]);
+  }, [trainerId]);
 
   useEffect(() => { void loadTeam(); }, [loadTeam]);
-  useEffect(() => { void loadTrainersAndJobs(); }, [loadTrainersAndJobs]);
+  useEffect(() => { void loadTrainerAndJobs(); }, [loadTrainerAndJobs]);
 
-  // Poll while a job is running.
+  // Poll while a job is running, so its steps move on without a reload.
   useEffect(() => {
-    if (!latest || !(latest.status === "queued" || latest.status === "generating")) return;
-    const timer = setInterval(() => { void loadTrainersAndJobs(); }, POLL_MS);
+    if (activeJobs === 0) return;
+    const timer = setInterval(() => { void loadTrainerAndJobs(); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [latest, loadTrainersAndJobs]);
+  }, [activeJobs, loadTrainerAndJobs]);
 
-  async function generate() {
-    if (!teamId || !selected) return;
+  async function startVideo(scriptText: string) {
+    if (!trainer || !trainer.team_id) return;
     const check = canStartJob({
-      estimateUsd: estimate,
-      capUsd: DISPLAYED_CAP_USD,
+      estimateUsd: estimateUsd(scriptText),
+      capUsd: TRAINER_JOB_CAP_USD,
       activeJobsForUser: activeJobs,
-      consentRecorded: selected.consent,
-      hasBaseClips: selected.base_clip_count > 0,
+      consentRecorded: trainer.consent,
+      hasBaseClips: trainer.base_clip_count > 0,
       trainerInTeam: true,
       userRole: role,
     });
     if (check.ok === false) return toast.error(check.reason);
-    if (!script.trim()) return toast.error("Add the script for the video first.");
+    if (!scriptText.trim()) return toast.error("There is no narration text for this choice.");
     setBusy(true);
     try {
       const { error } = await supabase.functions.invoke("module-job-create", {
-        body: { team_id: teamId, trainer_id: selected.id, script_text: script },
+        body: { team_id: trainer.team_id, trainer_id: trainer.id, script_text: scriptText },
       });
       if (error) return toast.error(await invokeMessage(error));
-      toast.success("Queued. The status will update here.");
-      await loadTrainersAndJobs();
+      toast.success("Started. The steps below will update.");
+      await loadTrainerAndJobs();
     } finally {
       setBusy(false);
     }
@@ -150,124 +193,174 @@ export function TrainerVideoPanel({ moduleTitle, initialScript = "" }: { moduleT
       });
       if (error) return toast.error(await invokeMessage(error));
       if (action === "sign") {
-        setProofUrl((data as { data?: { url?: string } })?.data?.url ?? null);
+        const url = (data as { data?: { url?: string } })?.data?.url;
+        if (url) setProof({ jobId: job.id, url });
         return;
       }
       toast.success(action === "approve" ? "Published." : "Rejected.");
-      setProofUrl(null);
-      await loadTrainersAndJobs();
+      setProof(null);
+      await loadTrainerAndJobs();
     } finally {
       setBusy(false);
     }
   }
 
-  // Users who are not in a team see nothing here. While the team is loading, nothing is shown either.
-  if (!user || !teamId) return null;
+  // Nothing until the team and the course's trainer are known.
+  if (!user || !loaded || !trainer) return null;
+  // Only a team trainer that makes videos gets this box. Everything else on the Package tab is unchanged.
+  if (!trainer.team_id || trainer.animation_mode !== "video") return null;
+  // The box belongs to the trainer's team. Someone outside it is told why, instead of seeing nothing.
+  if (teamId !== trainer.team_id) {
+    return (
+      <section className="rounded-xl border p-4">
+        <p className="text-[14px] font-semibold">Trainer video: {trainer.name}</p>
+        <p className="mt-1 text-[12px] text-muted-foreground">
+          You are not in this trainer's team, so its videos are not available to you.
+        </p>
+      </section>
+    );
+  }
 
   return (
-    <section className="rounded-xl border p-4 space-y-4">
+    <section className="space-y-4 rounded-xl border p-4">
       <div>
-        <p className="text-[14px] font-semibold">Trainer video</p>
+        <p className="text-[14px] font-semibold">Trainer video: {trainer.name}</p>
         <p className="text-[12px] text-muted-foreground">
-          Make a video of your trainer for "{moduleTitle}". Every video is labelled "{AI_LABEL}".
+          A video of {trainer.name} for "{moduleTitle}". Every video is labelled "{AI_LABEL}".
         </p>
+        {readiness && !readiness.ready && (
+          <p className="mt-1 rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">{readiness.text}</p>
+        )}
       </div>
 
-      <button type="button" onClick={() => setShowSetup((v) => !v)} className="rounded-md border px-3 py-2 text-[12px]">
-        {showSetup ? "Hide trainer setup" : "Trainer setup"}
-      </button>
-      {showSetup && <TrainerSetup userId={user.id} teamId={teamId} />}
+      {/* Narration: pick the module, read the text, make the video */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <label className="font-semibold" htmlFor="narration-module">Module</label>
+          <select
+            id="narration-module"
+            value={String(chosenModule ?? "")}
+            onChange={(e) => changeModule(Number(e.target.value))}
+            className="rounded-md border px-2 py-1 text-[12px]"
+          >
+            {modules.map((m) => <option key={m.index} value={m.index}>{m.title}</option>)}
+          </select>
+        </div>
 
-      {teamId && (
-        <>
-          {trainers.filter((t) => !(t.consent && t.voice_status === "ready")).map((t) => (
-            <p key={t.id} className="rounded-md bg-muted px-3 py-2 text-[12px]">
-              Video with {t.name} is coming up. Consent and a ready voice are needed first.
-            </p>
-          ))}
-
-          <div className="space-y-2">
-            <label className="text-[12px] font-semibold">Trainer</label>
-            <select
-              value={trainerId}
-              onChange={(e) => setTrainerId(e.target.value)}
-              className="w-full rounded-md border px-2 py-2 text-sm"
-            >
-              <option value="">Choose a trainer</option>
-              {generatable.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-            <label className="text-[12px] font-semibold">Script</label>
+        <div className="rounded-md border bg-muted/30 p-3">
+          {editing ? (
             <textarea
+              aria-label="Narration text"
               value={script}
-              onChange={(e) => setScript(e.target.value)}
-              rows={6}
+              onChange={(e) => setEdited(e.target.value)}
+              rows={8}
               className="w-full rounded-md border px-2 py-2 text-sm"
-              placeholder="The words the trainer will say"
             />
-            {noClips && (
-              <p className="rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
-                {selected?.name} has no base clips uploaded yet, so a video cannot be made. Upload a clip first.
-              </p>
-            )}
-            <p className="text-[12px] text-muted-foreground">
-              Estimated cost ${estimate.toFixed(2)} (per-job cap ${DISPLAYED_CAP_USD.toFixed(2)}).
-              Only creators and admins can start a video. Up to 2 can run at once.
-            </p>
-            <button
-              type="button"
-              onClick={generate}
-              disabled={busy || !selected || noClips || role === "member" || role === null}
-              className="rounded-md bg-indigo-600 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
-            >
-              {busy ? "Working..." : "Generate trainer video"}
-            </button>
-          </div>
+          ) : script.trim() ? (
+            <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{script}</p>
+          ) : (
+            <p className="text-[12px] text-muted-foreground">This module has no narration text.</p>
+          )}
+          <button type="button" onClick={() => setEditing((v) => !v)} className="mt-2 text-[11px] underline text-muted-foreground">
+            {editing ? "Done editing" : "Edit text"}
+          </button>
+        </div>
 
-          {latest && (
-            <div className="space-y-2 rounded-md border p-3">
-              <p className="text-[13px] font-semibold">
-                Status: {statusLabel(latest.status)}
-                {latest.status === "failed" && latest.error ? ` - ${latest.error}` : ""}
-              </p>
-              {latest.progress && <p className="text-[12px] text-muted-foreground">{latest.progress}</p>}
-              {canReview(latest.status) && (
+        <p className="text-[12px] text-muted-foreground">
+          {scriptMinutesLine(script)}. {costLine(estimate)}.
+        </p>
+        {overCap(estimate) && (
+          <p className="rounded-md bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+            This narration costs more than ${TRAINER_JOB_CAP_USD}, the most one video can cost. Shorten the text or choose a shorter module.
+          </p>
+        )}
+        {manage ? (
+          <button
+            type="button"
+            onClick={() => startVideo(script)}
+            disabled={busy || !readiness?.ready || overCap(estimate) || !script.trim()}
+            className="rounded-md bg-indigo-600 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
+          >
+            {busy ? "Starting..." : "Generate trainer video"}
+          </button>
+        ) : (
+          <p className="text-[12px] text-muted-foreground">{MEMBER_NOTE}</p>
+        )}
+      </div>
+
+      {/* Progress, review and publish: the last five videos for this trainer */}
+      <div className="space-y-2">
+        {jobs.length === 0 && <p className="text-[12px] text-muted-foreground">No videos made for {trainer.name} yet.</p>}
+        {jobs.map((job) => {
+          const active = job.status === "queued" || job.status === "generating";
+          return (
+            <div key={job.id} className="space-y-2 rounded-md border p-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-[13px] font-semibold">{new Date(job.created_at).toLocaleString()}</p>
+                <p className="text-[12px]">{jobStatusLine(job.status, job.error)}</p>
+              </div>
+              <p className="text-[11px] text-muted-foreground">Estimate ${Number(job.estimate_usd).toFixed(2)}</p>
+
+              {active && (
+                <ol className="space-y-1 text-[12px]">
+                  {progressSteps(job.status).map((step, i) => (
+                    <li key={step.label} className={step.state === "active" ? "font-semibold" : step.state === "done" ? "text-emerald-700" : "text-muted-foreground"}>
+                      {step.state === "done" ? "✓ " : step.state === "active" ? "… " : "· "}{PROGRESS_STEPS[i]}
+                    </li>
+                  ))}
+                  <li className="text-muted-foreground">This takes several minutes. You can leave this page.</li>
+                </ol>
+              )}
+
+              {job.status === "failed" && manage && (
+                <button
+                  type="button"
+                  disabled={busy || !readiness?.ready || !script.trim()}
+                  onClick={() => startVideo(script)}
+                  className="rounded-md border px-3 py-2 text-[12px]"
+                >
+                  Retry with the text above
+                </button>
+              )}
+
+              {canReview(job.status) && (
                 <div className="space-y-2">
-                  {!proofUrl ? (
-                    <button
-                      type="button"
-                      onClick={() => reviewAction("sign", latest)}
-                      disabled={busy}
-                      className="rounded-md border px-3 py-2 text-[13px]"
-                    >
-                      Review the video
-                    </button>
+                  {proof?.jobId === job.id ? (
+                    <video src={proof.url} controls className="w-full rounded-md" />
                   ) : (
-                    <video src={proofUrl} controls className="w-full rounded-md" />
+                    <button type="button" onClick={() => reviewAction("sign", job)} disabled={busy} className="rounded-md border px-3 py-2 text-[12px]">
+                      Watch the video
+                    </button>
                   )}
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => reviewAction("approve", latest)}
-                      disabled={busy || (role !== "creator" && role !== "admin")}
-                      className="rounded-md bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
-                    >
-                      Approve and publish
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => reviewAction("reject", latest)}
-                      disabled={busy || (role !== "creator" && role !== "admin")}
-                      className="rounded-md border px-3 py-2 text-[13px] disabled:opacity-50"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">Nothing is published until you approve it.</p>
+                  {manage ? (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => reviewAction("approve", job)}
+                        disabled={busy}
+                        className="rounded-md bg-emerald-600 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
+                      >
+                        Approve and publish
+                      </button>
+                      <button type="button" onClick={() => reviewAction("reject", job)} disabled={busy} className="rounded-md border px-3 py-2 text-[13px] disabled:opacity-50">
+                        Reject
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-muted-foreground">{MEMBER_NOTE}</p>
+                  )}
+                  <p className="text-[11px] text-muted-foreground">Nothing is published until it is approved.</p>
                 </div>
               )}
             </div>
-          )}
-        </>
+          );
+        })}
+      </div>
+
+      {manage && (
+        <p className="text-[11px] text-muted-foreground">
+          <Link to="/trainers" className="underline">Manage trainers</Link>
+        </p>
       )}
     </section>
   );

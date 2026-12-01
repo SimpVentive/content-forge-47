@@ -3,6 +3,7 @@ import { Check, Plus } from "lucide-react";
 
 import { AVATAR_TRAINERS, getTrainerMedia } from "@/lib/avatarTrainers";
 import type { CustomTrainer } from "@/lib/customTrainers";
+import { trainerReadiness } from "@/lib/trainerUx";
 
 // The one trainer grid used in every place the trainer is chosen, so the cards never drift apart.
 type Props = {
@@ -43,20 +44,30 @@ export function TrainerGrid({ selectedId, onSelect, customTrainers, customPhotoU
 
       {customTrainers.map((trainer) => {
         const selected = selectedId === trainer.id;
-        const ready = trainer.voice_status === "ready";
+        const voiceReady = trainer.voice_status === "ready";
         const processing = trainer.voice_status === "processing" || retryingVoiceId === trainer.id;
+        // Team video trainers need consent, a voice and base clips. Everything else (no team, or photos) uses the voice alone, as before.
+        const readiness = trainer.team_id && (trainer.animation_mode ?? "video") === "video"
+          ? trainerReadiness({ consent: trainer.consent === true, voice_status: trainer.voice_status, base_clip_count: trainer.base_clip_count ?? 0 })
+          : null;
+        const ready = readiness ? readiness.ready : voiceReady;
+        const optionLabel = `Option ${trainer.animation_mode === "photos" ? "2 · photos" : "1 · video"} · AI-generated`;
+        const subtitle = readiness
+          ? (ready ? optionLabel : processing ? "Creating voice…" : readiness.text)
+          : (voiceReady ? optionLabel : processing ? "Creating voice…" : "Voice not created");
         // The photo is usable as soon as it is saved; narration needs the voice, which the course screens check.
         return (
           <TrainerCard
             key={trainer.id}
             selected={selected}
+            disabled={readiness !== null && !ready}
             onClick={() => onSelect(trainer.id)}
             imageUrl={customPhotoUrls[trainer.id] || "/placeholder.svg"}
             name={trainer.name}
-            subtitle={ready ? `Option ${trainer.animation_mode === "photos" ? "2 · photos" : "1 · video"} · AI-generated` : processing ? "Creating voice…" : "Voice not created"}
+            subtitle={subtitle}
             footer={(
               <span className="mt-1 flex flex-wrap gap-1">
-                {!ready && !processing && onRetryVoice ? (
+                {!voiceReady && !processing && onRetryVoice ? (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onRetryVoice(trainer); }}
@@ -66,7 +77,7 @@ export function TrainerGrid({ selectedId, onSelect, customTrainers, customPhotoU
                     Retry voice
                   </button>
                 ) : null}
-                {ready && onSwitchOption ? (
+                {voiceReady && onSwitchOption ? (
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onSwitchOption(trainer); }}
