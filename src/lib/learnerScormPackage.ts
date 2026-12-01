@@ -7,6 +7,7 @@ import { generateManifest } from "@/lib/scormManifestGenerator";
 import { generateIntroImage, resolveIntroImage } from "@/lib/learnerIntroImage";
 import { isCustomTrainerId } from "@/lib/customTrainers";
 import { loadCustomTrainerForPackage, narrateWithCustomVoice, type PackagedCustomTrainer } from "@/lib/customTrainerPackage";
+import { mouthTrackForAudioUrl } from "@/lib/mouthTrackStore";
 
 export type PortableLearnerProps = Omit<LearnerPreviewProps, "onClose" | "onUpdateVisualTopic" | "onLearnerProgress">;
 
@@ -59,7 +60,17 @@ export async function createLearnerScormPackage(props: PortableLearnerProps, pas
     ? await loadCustomTrainerForPackage(customId, slides.map(slide => buildSlideNarration(slide, props.slideLayout?.maxLines ?? 10)), report)
     : null;
   const trainerMedia = custom ? { imageUrl: custom.photoDataUrl, videoUrl: undefined, posterUrl: undefined } : (cached?.trainerMedia || getTrainerMedia(trainerId, getAvatarEnv()));
-  const media = { ...cached, ...props.exportMedia, trainerMedia: { ...trainerMedia, ...props.exportMedia?.trainerMedia }, audioBySlide: { ...cached?.audioBySlide, ...props.exportMedia?.audioBySlide }, introImages: { ...cached?.introImages, ...props.exportMedia?.introImages }, audioTextBySlide: { ...cached?.audioTextBySlide, ...props.exportMedia?.audioTextBySlide } };
+  const activeVoiceId = custom ? custom.voiceId : getTrainerVoiceId(trainerId);
+  const media = {
+    ...cached,
+    ...props.exportMedia,
+    trainerMedia: { ...trainerMedia, ...props.exportMedia?.trainerMedia },
+    audioBySlide: { ...cached?.audioBySlide, ...props.exportMedia?.audioBySlide },
+    introImages: { ...cached?.introImages, ...props.exportMedia?.introImages },
+    audioTextBySlide: { ...cached?.audioTextBySlide, ...props.exportMedia?.audioTextBySlide },
+    audioVoiceBySlide: { ...cached?.audioVoiceBySlide, ...props.exportMedia?.audioVoiceBySlide },
+    mouthTracksBySlide: { ...cached?.mouthTracksBySlide, ...props.exportMedia?.mouthTracksBySlide },
+  };
   const zip = new JSZip();
   const mediaCache = new Map<string, Promise<string>>();
   let mediaIndex = 0;
@@ -117,8 +128,19 @@ export async function createLearnerScormPackage(props: PortableLearnerProps, pas
       if (slide.type !== "content" && slide.type !== "assessment") continue;
       // Audio must speak exactly what is on screen; any clip recorded for other text is discarded.
       const narration = buildSlideNarration(slide, props.slideLayout?.maxLines ?? 10);
-      if (media.audioBySlide[index] && media.audioTextBySlide[index] !== narration) delete media.audioBySlide[index];
-      if (media.audioBySlide[index]) continue;
+      const cachedVoice = media.audioVoiceBySlide[index];
+      const voiceMismatch = Boolean(cachedVoice && cachedVoice !== activeVoiceId);
+      if (media.audioBySlide[index] && (media.audioTextBySlide[index] !== narration || voiceMismatch)) {
+        delete media.audioBySlide[index];
+        delete media.mouthTracksBySlide[index];
+      }
+      if (media.audioBySlide[index]) {
+        if (!media.mouthTracksBySlide[index]) {
+          const track = await mouthTrackForAudioUrl(media.audioBySlide[index]).catch(() => null);
+          if (track) media.mouthTracksBySlide[index] = track;
+        }
+        continue;
+      }
       if (typeof narration !== "string" || !narration.trim()) continue;
       report(`Including recorded narration ${index + 1} of ${slides.length}...`);
       // A custom trainer always speaks with its own voice, in every language.
@@ -134,6 +156,9 @@ export async function createLearnerScormPackage(props: PortableLearnerProps, pas
       }
       media.audioBySlide[index] = result.audioDataUrl;
       media.audioTextBySlide[index] = narration;
+      media.audioVoiceBySlide[index] = activeVoiceId;
+      const track = await mouthTrackForAudioUrl(result.audioDataUrl).catch(() => null);
+      if (track) media.mouthTracksBySlide[index] = track;
     }
   }
   if (custom) {

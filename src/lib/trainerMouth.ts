@@ -82,7 +82,7 @@ export function renderMouthFrame(
   const flag = frame.flag;
 
   if (sprites) {
-    const band = op >= 0.5 ? 2 : op >= 0.02 ? 1 : 0;
+    const band = flag === 2 ? 0 : op >= 0.5 ? 2 : op >= 0.02 ? 1 : 0;
     if (container.getAttribute("data-mode") !== "sprites") {
       const img = (role: string, src: string) =>
         `<img data-role="${role}" src="${src}" alt="" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 0;opacity:0;pointer-events:none"/>`;
@@ -100,7 +100,7 @@ export function renderMouthFrame(
   }
 
   // which shape: fricatives use the slight shape with teeth together; closed when the track is silent
-  const shape = flag !== 1 && op < 0.05 ? "closed" : flag === 1 || op < 0.35 ? "slight" : "open";
+  const shape = flag === 2 || (flag !== 1 && op < 0.05) ? "closed" : flag === 1 || op < 0.35 ? "slight" : "open";
   const sig = [shape, blink ? 1 : 0, points.mouth.x, points.mouth.y, points.lipWidth, points.skin, points.lip].join("|");
   if (container.getAttribute("data-sig") === sig) return;
   container.setAttribute("data-sig", sig);

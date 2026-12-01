@@ -146,7 +146,7 @@ export function AvatarNarrator({
   useEffect(() => {
     if (stillPhoto) return;
     renderMouthFrame(faceOverlayRef.current, { open: frameOpen, spread: frameSpread, flag: frameFlag }, faceFacePoints, `narrator-${trainerId}`, isBlinking, photoSprites ?? paintedSprites);
-  }, [frameOpen, frameSpread, frameFlag, isBlinking, paintedSprites, photoSprites, faceFacePoints, trainerId]);
+  }, [stillPhoto, frameOpen, frameSpread, frameFlag, isBlinking, paintedSprites, photoSprites, faceFacePoints, trainerId]);
 
   const trainerInitials = trainerName
     .split(/\s+/).filter(Boolean).slice(0, 2)
