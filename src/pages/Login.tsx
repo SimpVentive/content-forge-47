@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/lib/supabase";
+import { SIGN_IN_TIMEOUT_MESSAGE, SIGN_IN_TIMEOUT_MS, TimeoutError, withTimeout } from "@/lib/withTimeout";
 
 type LocationState = { from?: { pathname?: string } } | null;
 
@@ -60,13 +61,19 @@ const Login = () => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
-    const { error: signInError } = await signIn(email, password);
-    setSubmitting(false);
-    if (signInError) {
-      setError(signInError.message);
-      return;
+    try {
+      const { error: signInError } = await withTimeout(signIn(email, password), SIGN_IN_TIMEOUT_MS, SIGN_IN_TIMEOUT_MESSAGE);
+      setSubmitting(false);
+      if (signInError) {
+        setError(signInError.message);
+        return;
+      }
+      navigate(returnPathFor(location.state as LocationState), { replace: true });
+    } catch (err) {
+      // Never leave the button stuck: say what happened and let the user try again.
+      setSubmitting(false);
+      setError(err instanceof TimeoutError ? err.message : "Sign-in failed. Please try again.");
     }
-    navigate(returnPathFor(location.state as LocationState), { replace: true });
   };
 
   return (
