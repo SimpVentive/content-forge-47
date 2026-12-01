@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { AuthError, User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { PROFILE_TIMEOUT_MS, withTimeout } from "@/lib/withTimeout";
 import type { Database } from "@/integrations/supabase/types";
 
 type Profile = Database["public"]["Tables"]["profiles"]["Row"];
@@ -80,7 +81,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (!error && data.user) {
       setUser(data.user);
-      await loadProfile(data.user.id);
+      // A slow profile must not keep the user on the sign-in form; it can load later.
+      try {
+        await withTimeout(loadProfile(data.user.id), PROFILE_TIMEOUT_MS, "Profile load timed out");
+      } catch (err) {
+        console.error("Profile did not load after sign-in:", err);
+      }
     }
     return { error };
   };
