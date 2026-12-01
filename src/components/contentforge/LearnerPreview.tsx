@@ -3,7 +3,7 @@ import { resolveLessonContent, sequenceLessonSlides } from "@/lib/lessonContent"
 import React, { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from "react";
 import { stepMouth, mouthFrameAt, type MouthFrame } from "@/lib/trainerMouth";
 import { fitSvgToContent } from "@/lib/svgFit";
-import { mouthTrackForAudio } from "@/lib/mouthTrackStore";
+import { mouthTrackForAudioUrl } from "@/lib/mouthTrackStore";
 import { getCustomTrainer, isCustomTrainerId, signedPhotoUrl } from "@/lib/customTrainers";
 import { lookupTalkingClips, type TalkingClip } from "@/lib/customTrainerVideo";
 import { TalkingVideoPanel } from "@/components/contentforge/TalkingVideoPanel";
@@ -1418,7 +1418,9 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
   const [activeViseme, setActiveViseme] = useState<VisemeKey>("rest");
   // Mouth from the narration track (computed once per clip); null means the viseme (ElevenLabs timing) is used.
   const [activeMouth, setActiveMouth] = useState<MouthFrame | null>(null);
-  const mouthTracksRef = useRef<Record<number, string>>({});
+  // Keyed by the exact audio URL so personalizing or switching voices never reuses an older voice's mouth track.
+  const mouthTracksByUrlRef = useRef<Record<string, string>>({});
+  const mouthTrackPendingRef = useRef<Record<string, Promise<string | null>>>({});
   const [slideMotion, setSlideMotion] = useState<"forward" | "backward" | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const narrationOwnerRef = useRef(`narration-${Math.random().toString(36).slice(2)}`);
@@ -1448,14 +1450,33 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     return url;
   };
   // The mouth follows the clip's measured track; measure it once per clip, whichever path plays it.
-  const ensureMouthTrack = (idx: number, url: string) => {
-    if (mouthTracksRef.current[idx]) return;
-    void fetch(url)
-      .then((r) => r.arrayBuffer())
-      .then((bytes) => mouthTrackForAudio(bytes))
-      .then((track) => { if (track) mouthTracksRef.current[idx] = track; })
-      .catch(() => {});
-  };
+  const ensureMouthTrack = useCallback((idx: number, url: string): Promise<string | null> => {
+    if (!url) return Promise.resolve(null);
+    const existing = mouthTracksByUrlRef.current[url];
+    if (existing) return Promise.resolve(existing);
+    const inflight = mouthTrackPendingRef.current[url];
+    if (inflight) return inflight;
+    const task = mouthTrackForAudioUrl(url)
+      .then((track) => {
+        if (track) {
+          mouthTracksByUrlRef.current[url] = track;
+          if (audioUrlsRef.current[idx] === url) {
+            const prev = learnerExportMedia.get(courseTitle);
+            learnerExportMedia.set(courseTitle, {
+              ...prev,
+              mouthTracksBySlide: { ...prev?.mouthTracksBySlide, [idx]: track },
+            });
+          }
+        }
+        return track;
+      })
+      .catch(() => null)
+      .finally(() => {
+        delete mouthTrackPendingRef.current[url];
+      });
+    mouthTrackPendingRef.current[url] = task;
+    return task;
+  }, [courseTitle]);
   const translatedNarrationRef = useRef<Record<string, string>>({});
   const [moduleIntroImages, setModuleIntroImages] = useState<Record<number, string>>(exportMedia?.introImages || learnerExportMedia.get(courseTitle)?.introImages || {});
   const moduleIntroPending = useRef<Set<number>>(new Set());
@@ -1557,6 +1578,15 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     Object.values(audioUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
     audioUrlsRef.current = { ...exportMedia?.audioBySlide };
     audioTextRef.current = { ...exportMedia?.audioTextBySlide };
+    audioVoiceRef.current = { ...exportMedia?.audioVoiceBySlide };
+    mouthTracksByUrlRef.current = {};
+    mouthTrackPendingRef.current = {};
+    if (exportMedia?.audioBySlide && exportMedia?.mouthTracksBySlide) {
+      for (const [slideKey, track] of Object.entries(exportMedia.mouthTracksBySlide)) {
+        const url = exportMedia.audioBySlide[Number(slideKey)];
+        if (url && track) mouthTracksByUrlRef.current[url] = track;
+      }
+    }
     visemeTimelinesRef.current = {};
 
     if (audioRef.current) {
@@ -1854,7 +1884,8 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     let smoothed: MouthFrame = { open: 0, spread: 0.5, flag: 2 };
     const tick = () => {
       const a = audioRef.current;
-      const track = mouthTracksRef.current[currentSlide];
+      const activeUrl = audioUrlsRef.current[currentSlide];
+      const track = activeUrl ? mouthTracksByUrlRef.current[activeUrl] : undefined;
       if (a && track && !a.paused) {
         // the team's timing: look 0.06 s ahead, then smooth once per frame
         smoothed = stepMouth(smoothed, mouthFrameAt(track, a.currentTime + 0.06));
@@ -1880,7 +1911,11 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
       setIsPlaying(true);
       visemeIndexRef.current = 0;
       startWordHighlight(audio);
-      void startLipSync(audio, visemeTimelinesRef.current[currentSlide] || []);
+      const activeUrl = audioUrlsRef.current[currentSlide];
+      // When the measured mouth track is ready for this exact clip, drive the mouth from it alone.
+      if (!activeUrl || !mouthTracksByUrlRef.current[activeUrl]) {
+        void startLipSync(audio, visemeTimelinesRef.current[currentSlide] || []);
+      }
     };
     audio.onended = () => {
       setIsPlaying(false);
@@ -1939,9 +1974,12 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     if (narrationRequestSlideRef.current === currentSlide) return;
 
     // If we already have audio for this slide, just play it
-    if (getCachedAudio(currentSlide, narrationText)) {
-      ensureMouthTrack(currentSlide, audioUrlsRef.current[currentSlide]);
-      const audio = new Audio(audioUrlsRef.current[currentSlide]);
+    const cachedUrl = getCachedAudio(currentSlide, narrationText);
+    if (cachedUrl) {
+      const slideAtStart = currentSlide;
+      await Promise.race([ensureMouthTrack(slideAtStart, cachedUrl), new Promise((r) => setTimeout(r, 1200))]);
+      if (activeSlideRef.current !== slideAtStart) return;
+      const audio = new Audio(cachedUrl);
       wireAudio(audio);
       await audio.play().catch(() => {});
       return;
@@ -2008,9 +2046,17 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
       audioUrlsRef.current[requestSlide] = url;
       audioTextRef.current[requestSlide] = narrationText;
       audioVoiceRef.current[requestSlide] = trainerVoiceId;
-      ensureMouthTrack(requestSlide, url);
       visemeTimelinesRef.current[requestSlide] = buildVisemeTimeline(result.alignment);
-      learnerExportMedia.set(courseTitle, { ...learnerExportMedia.get(courseTitle), audioBySlide: { ...audioUrlsRef.current }, audioTextBySlide: { ...audioTextRef.current } });
+      await Promise.race([ensureMouthTrack(requestSlide, url), new Promise((r) => setTimeout(r, 1200))]);
+      const trackForSlide = mouthTracksByUrlRef.current[url];
+      const prevExport = learnerExportMedia.get(courseTitle);
+      learnerExportMedia.set(courseTitle, {
+        ...prevExport,
+        audioBySlide: { ...audioUrlsRef.current },
+        audioTextBySlide: { ...audioTextRef.current },
+        audioVoiceBySlide: { ...audioVoiceRef.current },
+        mouthTracksBySlide: trackForSlide ? { ...prevExport?.mouthTracksBySlide, [requestSlide]: trackForSlide } : prevExport?.mouthTracksBySlide,
+      });
       // Learner already moved on: keep the clip for when they come back, but don't play it here.
       if (isStale()) return;
       const audio = new Audio(url);
@@ -2046,7 +2092,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
       // A late reply from an earlier screen must not clear the current screen's loading state.
       if (!isStale()) setAudioLoading(false);
     }
-  }, [currentSlide, getNarrationForSlide, trainerVoiceId, wireAudio, narratorLanguage, standalone, courseTitle, playSpeechFallback]);
+  }, [currentSlide, getNarrationForSlide, trainerVoiceId, wireAudio, narratorLanguage, standalone, courseTitle, playSpeechFallback, ensureMouthTrack]);
 
   // Auto-play narration when slide changes
   useEffect(() => {
@@ -2054,16 +2100,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     const narration = getNarrationForSlide(currentSlide);
     if (!narration) return;
     // If audio already cached for this slide, play it
-    if (getCachedAudio(currentSlide, narration)) {
-      ensureMouthTrack(currentSlide, audioUrlsRef.current[currentSlide]);
-      const audio = new Audio(audioUrlsRef.current[currentSlide]);
-      wireAudio(audio);
-      audio.play().catch((err) => {
-        console.error("Cached audio playback failed:", err);
-      });
-      return;
-    }
-    // Otherwise fetch and play
+    // playNarration handles cached clips too (ensuring the mouth track is ready before play).
     void playNarration();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSlide]);

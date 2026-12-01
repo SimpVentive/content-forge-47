@@ -49,3 +49,39 @@ export async function mouthTrackForAudio(bytes: ArrayBuffer): Promise<string | n
   }
   return track;
 }
+
+/** Decodes a data: URL directly from base64 (avoids CSP fetch blocks in LMS iframes), or fetches other URLs. */
+export async function decodeAudioUrlToBytes(url: string): Promise<ArrayBuffer | null> {
+  if (!url) return null;
+  if (url.startsWith("data:")) {
+    const comma = url.indexOf(",");
+    if (comma === -1) return null;
+    const header = url.slice(0, comma);
+    const payload = url.slice(comma + 1);
+    try {
+      if (/;base64/i.test(header)) {
+        const binary = atob(payload);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes.buffer;
+      }
+      return new TextEncoder().encode(decodeURIComponent(payload)).buffer;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return await res.arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+/** Measures (or retrieves from cache) the mouth track for an audio data URL or HTTP/blob URL. */
+export async function mouthTrackForAudioUrl(url: string): Promise<string | null> {
+  const bytes = await decodeAudioUrlToBytes(url);
+  if (!bytes) return null;
+  return mouthTrackForAudio(bytes);
+}
