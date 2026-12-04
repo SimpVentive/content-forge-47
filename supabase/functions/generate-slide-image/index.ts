@@ -1,24 +1,56 @@
 /**
  * Image Generation Edge Function — provider chain with hard time limits.
  *
- * 1. OpenAI Images API (OPENAI_API_KEY, model OPENAI_IMAGE_MODEL || gpt-image-2)
- * 2. Black Forest Labs Flux (BFL_API_KEY) — async submit + poll API
+ * Active default: Lovable AI Gateway (openai/gpt-image-2.5-sunburst).
+ * Legacy direct providers (OpenAI / Black Forest Labs) are kept in place so
+ * switching back to OpenAI only requires setting IMAGE_PROVIDER=openai or
+ * changing DEFAULT_PROVIDER below.
  *
- * Each provider is bounded so the caller always gets an answer well inside the
- * client's timeout. Response shape: { imageDataUrl, mimeType, provider }.
+ * Response shape: { imageDataUrl, mimeType, provider }.
  */
 
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import type {} from "../_shared/ai-gateway/models.d.ts";
+import { GatewayError, generateImage } from "npm:@lovable.dev/ai-gateway";
+import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
+const DEFAULT_PROVIDER = "lovable";
 const OPENAI_TIMEOUT_MS = 70_000;
 const BFL_TIMEOUT_MS = 40_000;
+
+type GatewayImageSize = "1024x1024" | "1536x1024" | "1024x1536" | "auto";
+
+function normalizeGatewaySize(size: string): GatewayImageSize {
+  if (size === "1536x1024" || size === "1792x1024") return "1536x1024";
+  if (size === "1024x1536" || size === "1024x1792") return "1024x1536";
+  if (size === "auto") return "auto";
+  return "1024x1024";
+}
+
+async function lovableAI(prompt: string, size: string): Promise<string> {
+  const result = await generateImage({
+    model: "openai/gpt-image-2.5-sunburst",
+    prompt,
+    n: 1,
+    size: normalizeGatewaySize(size),
+    quality: "medium",
+    output_format: "png",
+  });
+  const first = result.data?.[0];
+  if (first?.b64_json) {
+    const mime = result.output_format ? `image/${result.output_format}` : "image/png";
+    return `data:${mime};base64,${first.b64_json}`;
+  }
+  if (first?.url) {
+    const res = await fetch(first.url);
+    if (!res.ok) throw new Error(`image download HTTP ${res.status}`);
+    const mime = res.headers.get("content-type") || "image/png";
+    return `data:${mime};base64,${toBase64(await res.arrayBuffer())}`;
+  }
+  throw new Error("Lovable AI returned no image");
+}
 
 function enhancePrompt(prompt: string, style: string, altText: string, moduleTitle: string, topicTitle: string): string {
   const softened = String(prompt).replace(
@@ -97,18 +129,52 @@ async function bfl(prompt: string): Promise<string> {
   throw new Error("BFL timed out");
 }
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
-  let body: any;
+  let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON in request body" }, 400); }
   const { prompt, style, altText, moduleTitle, topicTitle, size } = body ?? {};
   if (!prompt || typeof prompt !== "string" || !prompt.trim()) return json({ error: "prompt is required" }, 400);
 
-  const enhanced = enhancePrompt(prompt, style, altText, moduleTitle, topicTitle);
+  const enhanced = enhancePrompt(
+    prompt,
+    typeof style === "string" ? style : "",
+    typeof altText === "string" ? altText : "",
+    typeof moduleTitle === "string" ? moduleTitle : "",
+    typeof topicTitle === "string" ? topicTitle : "",
+  );
+  const requestedSize = typeof size === "string" && size ? size : "1024x1024";
+  const activeProvider = (Deno.env.get("IMAGE_PROVIDER") || DEFAULT_PROVIDER).toLowerCase();
+
+  if (activeProvider === "lovable") {
+    try {
+      const imageDataUrl = await lovableAI(enhanced, requestedSize);
+      console.log("[Image Generation] ✓ lovable-ai");
+      return json({ imageDataUrl, mimeType: imageDataUrl.slice(5, imageDataUrl.indexOf(";")), provider: "lovable-ai" });
+    } catch (error: unknown) {
+      if (error instanceof GatewayError) {
+        console.error("[Image Generation] lovable-ai GatewayError:", {
+          code: error.code,
+          httpStatus: error.httpStatus,
+          outcome: error.outcome,
+          recovery: error.recovery,
+          remote: error.remote,
+          ids: error.ids,
+          message: error.message,
+        });
+        const status = error.httpStatus && error.httpStatus >= 400 && error.httpStatus < 600 ? error.httpStatus : 502;
+        return json({ error: error.message || "Lovable AI image generation failed" }, status);
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[Image Generation] lovable-ai failed: ${message}`);
+      return json({ error: `Image generation failed — lovable-ai: ${message}` }, 502);
+    }
+  }
+
   const errors: string[] = [];
   const providers: Array<[string, () => Promise<string>]> = [
-    ["openai", () => openAI(enhanced, typeof size === "string" && size ? size : "1024x1024")],
+    ["openai", () => openAI(enhanced, requestedSize)],
     ["bfl", () => bfl(enhanced)],
   ];
   for (const [name, run] of providers) {
