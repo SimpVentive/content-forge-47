@@ -2467,6 +2467,35 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     }
   }, [currentVisualKey, onUpdateVisualTopic, slide]);
 
+  // Replace the slide's image with a file from the computer. It is stored where Regenerate stores its image,
+  // so the preview, the flipbook and the SCORM export all show it.
+  const replaceImageInputRef = useRef<HTMLInputElement>(null);
+  const handleReplaceImage = useCallback((file: File) => {
+    if (!onUpdateVisualTopic || slide.type !== "content" || !slide.topicTitle) {
+      toast.error("Cannot replace the image: visual editor isn't available in this preview.");
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      toast.error("Choose an image file (PNG, JPG or WebP).");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error("That image is over 8 MB. Choose a smaller one.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      onUpdateVisualTopic(slide.moduleTitle, slide.topicTitle as string, {
+        generated_image_data_url: String(reader.result),
+        generated_image_mime_type: file.type,
+        image_approved: false,
+      });
+      toast.success("Image replaced");
+    };
+    reader.onerror = () => toast.error("The image could not be read. Try another file.");
+    reader.readAsDataURL(file);
+  }, [onUpdateVisualTopic, slide]);
+
   /* COMPLETION SCREEN */
   if (showCompletion) {
     return (
@@ -2734,6 +2763,24 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
             >
               {visualState?.regenerating ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
               Regenerate
+            </button>
+            <input
+              ref={replaceImageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleReplaceImage(file);
+                e.target.value = "";
+              }}
+            />
+            <button
+              onClick={() => replaceImageInputRef.current?.click()}
+              className="rounded-full border border-[#d8deea] bg-white px-3 py-1 text-[11px] font-[800] text-[#1e3a5f]"
+              type="button"
+            >
+              Replace image
             </button>
           </div>
         ) : null;
