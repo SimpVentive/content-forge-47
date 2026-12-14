@@ -3151,19 +3151,8 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
         return (
           <div className="mx-auto w-full" key={currentSlide}>
             <div className="learner-lesson-grid grid gap-6 items-stretch">
-              <div className="relative flex min-w-0 flex-col px-6 pt-8 pb-7 md:px-9 md:pt-10 md:pb-9"
-                style={{
-                  background: "#E5EAF1",
-                  borderRadius: "32px",
-                  boxShadow: "0 24px 50px rgba(15,23,42,0.18)",
-                }}>
-                <div className="pointer-events-none absolute left-6 right-6 top-4 h-4 rounded-full md:left-9 md:right-9"
-                  style={{ background: "#CAD3DF", boxShadow: "inset 0 -1px 0 rgba(255,255,255,0.85), 0 2px 6px rgba(15,23,42,0.18)" }}
-                />
-                <div className="pointer-events-none absolute left-[18%] top-[10px] h-10 w-4 -translate-x-1/2 rounded-full border-2 border-[#505867] bg-[#f8fafc] md:left-[22%]" />
-                <div className="pointer-events-none absolute right-[18%] top-[10px] h-10 w-4 translate-x-1/2 rounded-full border-2 border-[#505867] bg-[#f8fafc] md:right-[22%]" />
-                <div className="relative flex-1 overflow-hidden rounded-[8px] border border-[#d8deea] bg-white px-6 py-6 md:px-8 md:py-7"
-                  style={{ boxShadow: "0 16px 30px rgba(15,23,42,0.08)" }}>
+              <div className="relative flex min-w-0 flex-col px-6 pt-8 pb-7 md:px-9 md:pt-10 md:pb-9">
+                <div className="relative flex-1 overflow-hidden rounded-[8px] border border-[#d8deea] bg-white px-6 py-6 md:px-8 md:py-7">
                   <div className="absolute inset-0 opacity-[0.12] bg-[#dbe4f0]" />
                   <div className="relative z-10">
                     {!visualMarkup && slide.type === "content" && slide.topicTitle && onUpdateVisualTopic ? (

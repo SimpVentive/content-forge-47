@@ -65,7 +65,8 @@ function buildDefaultSpeech(topic: string, _moduleContent: string, trainerName: 
   if (typeof window !== "undefined" && window.__CONTENTFORGE_COURSE__?.standalone) {
     return `${trainerName} is narrating this screen. Use the voice controls below to listen again.`;
   }
-  return `Stuck on ${topic}? Tap "Ask trainer" and ${trainerName} will explain it in plain words, or ask for a real-world example.`;
+  // The screen already shows the lesson, so the guide does not repeat it or prompt the learner.
+  return "";
 }
 
 /**
@@ -505,6 +506,7 @@ export function AvatarNarrator({
 
       {/* Speech bubble */}
       <div
+        hidden={!speechText.trim() && !isStreaming}
         className="w-full max-w-[540px] rounded-[24px] border shadow-sm overflow-hidden"
         style={{
           backgroundColor: BUBBLE_BG, borderColor: BUBBLE_BORDER,
@@ -531,11 +533,7 @@ export function AvatarNarrator({
               Stop
             </button>
           ) : (
-            <button type="button" onClick={() => runNarration("initial")}
-              className="text-[12px] font-semibold transition-colors"
-              style={{ color: BUBBLE_TEXT, opacity: 0.7 }}>
-              {hasSpoken ? "Ask again" : "Ask trainer ›"}
-            </button>
+            <span />
           )}
           {hasSpoken && !isStreaming && (
             <button type="button" onClick={() => runNarration("example")}
