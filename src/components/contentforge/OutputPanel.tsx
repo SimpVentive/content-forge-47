@@ -1,3 +1,4 @@
+import type { NarratorEvery, NarratorSide } from "@/lib/narratorLayout";
 import React, { useState } from "react";
 import { OutputData, RawAgentOutputs } from "@/types/agents";
 import { FileText, BookOpen, ClipboardCheck, Package, Sparkles, Check, Clock, Layers, BarChart3, AlertTriangle, Download, Play, Youtube, Loader2, AlertCircle, Info, Images } from "lucide-react";
@@ -39,6 +40,8 @@ interface OutputPanelProps {
   learningType?: "static" | "video" | "image";
   onUpdateVisualTopic?: (moduleTitle: string, topicTitle: string, updates: Record<string, unknown>) => void;
   onUpdateCourseContent?: (section: "outline" | "script" | "assessment" | "package", value: string) => void;
+  narratorSide?: NarratorSide;
+  narratorEvery?: NarratorEvery;
   onOpenLearnerPreview?: () => void;
   /** Controlled list of videos inserted from the Videos tab (owned by the page so every preview/export sees it). */
   manualInsertedVideos?: InsertedVideo[];
@@ -245,7 +248,7 @@ const AssessmentView: React.FC<{ raw: string }> = ({ raw }) => {
 };
 
 /* Package Renderer */
-const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; courseTitle: string; companyLogo?: string | null; rawOutputs: RawAgentOutputs; insertedVideos: InsertedVideo[]; courseDuration?: string; avatarTrainerId?: string; slideLayout?: { maxLines: number; minFontSize: number; lineSpacing: number }; learnerNotesEnabled?: boolean; resourcesPanelEnabled?: boolean; glossaryEnabled?: boolean; infographicsEnabled?: boolean; discussionEnabled?: boolean; assessmentIntensity?: "light" | "standard" | "deep"; flipStylePreference?: "dramatic" | "subtle" | "bound"; textLanguage?: string; narratorLanguage?: string; onUpdateVisualTopic?: (moduleTitle: string, topicTitle: string, updates: Record<string, unknown>) => void }> = ({ raw, archRaw, visualRaw, courseTitle, companyLogo, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, slideLayout, learnerNotesEnabled, resourcesPanelEnabled, glossaryEnabled, infographicsEnabled, discussionEnabled, assessmentIntensity, flipStylePreference, textLanguage, narratorLanguage, onUpdateVisualTopic }) => {
+const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; courseTitle: string; companyLogo?: string | null; rawOutputs: RawAgentOutputs; insertedVideos: InsertedVideo[]; courseDuration?: string; avatarTrainerId?: string; narratorSide?: NarratorSide; narratorEvery?: NarratorEvery; slideLayout?: { maxLines: number; minFontSize: number; lineSpacing: number }; learnerNotesEnabled?: boolean; resourcesPanelEnabled?: boolean; glossaryEnabled?: boolean; infographicsEnabled?: boolean; discussionEnabled?: boolean; assessmentIntensity?: "light" | "standard" | "deep"; flipStylePreference?: "dramatic" | "subtle" | "bound"; textLanguage?: string; narratorLanguage?: string; onUpdateVisualTopic?: (moduleTitle: string, topicTitle: string, updates: Record<string, unknown>) => void }> = ({ raw, archRaw, visualRaw, courseTitle, companyLogo, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, narratorSide, narratorEvery, slideLayout, learnerNotesEnabled, resourcesPanelEnabled, glossaryEnabled, infographicsEnabled, discussionEnabled, assessmentIntensity, flipStylePreference, textLanguage, narratorLanguage, onUpdateVisualTopic }) => {
   const data = tryParseJSON(raw);
   const meta = data?.metadata || {};
   const narrativeImages = getNarrativeImageItems(rawOutputs);
@@ -298,7 +301,7 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
           courseDuration={courseDuration}
           avatarTrainerId={avatarTrainerId}
           slideLayout={slideLayout}
-          learnerNotesEnabled={learnerNotesEnabled}
+          learnerNotesEnabled={learnerNotesEnabled} narratorSide={narratorSide} narratorEvery={narratorEvery}
           resourcesPanelEnabled={resourcesPanelEnabled}
           glossaryEnabled={glossaryEnabled}
           infographicsEnabled={infographicsEnabled}
@@ -627,7 +630,7 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
                   // The full learner player (slides, trainer narrator, narration audio, quiz, exit) in one package.
                   const hasVoice = !!rawOutputs.voice;
                   const { zip } = await createLearnerScormPackage(
-                    { courseTitle, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, companyLogo: null },
+                    { courseTitle, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, companyLogo: null, narratorSide, narratorEvery },
                     70,
                     (message) => toast.info(message, { duration: 2000 }),
                   );
@@ -890,7 +893,7 @@ const OutlineView: React.FC<{ raw: string; archRaw: string; visualRaw: string }>
   );
 };
 
-export const OutputPanel: React.FC<OutputPanelProps> = ({ outputData, rawOutputs, courseTitle, companyLogo, workflowClips = [], courseDuration, avatarTrainerId, isRunning, slideLayout, learnerNotesEnabled, resourcesPanelEnabled, glossaryEnabled, infographicsEnabled, discussionEnabled, assessmentIntensity, flipStylePreference, textLanguage, narratorLanguage, learningType, onUpdateVisualTopic, onUpdateCourseContent, onOpenLearnerPreview, manualInsertedVideos, onManualInsertedVideosChange }) => {
+export const OutputPanel: React.FC<OutputPanelProps> = ({ outputData, rawOutputs, courseTitle, companyLogo, workflowClips = [], courseDuration, avatarTrainerId, isRunning, slideLayout, learnerNotesEnabled, resourcesPanelEnabled, glossaryEnabled, infographicsEnabled, discussionEnabled, assessmentIntensity, flipStylePreference, textLanguage, narratorLanguage, learningType, onUpdateVisualTopic, onUpdateCourseContent, narratorSide, narratorEvery, onOpenLearnerPreview, manualInsertedVideos, onManualInsertedVideosChange }) => {
   const [activeTab, setActiveTab] = useState<string>("script");
   const [showLearnerPreview, setShowLearnerPreview] = useState(false);
   const [showPostPreviewDialog, setShowPostPreviewDialog] = useState(false);
@@ -1065,7 +1068,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({ outputData, rawOutputs
       case "assessment":
         return <AssessmentView raw={content} />;
       case "package":
-        return <PackageView raw={content} archRaw={rawOutputs.architect} visualRaw={rawOutputs.visual} courseTitle={courseTitle} companyLogo={companyLogo} rawOutputs={rawOutputs} insertedVideos={allInsertedVideos} courseDuration={courseDuration} avatarTrainerId={avatarTrainerId} slideLayout={slideLayout} learnerNotesEnabled={learnerNotesEnabled} resourcesPanelEnabled={resourcesPanelEnabled} glossaryEnabled={glossaryEnabled} infographicsEnabled={infographicsEnabled} discussionEnabled={discussionEnabled} assessmentIntensity={assessmentIntensity} flipStylePreference={flipStylePreference} textLanguage={textLanguage} narratorLanguage={narratorLanguage} onUpdateVisualTopic={onUpdateVisualTopic} />;
+        return <PackageView raw={content} archRaw={rawOutputs.architect} visualRaw={rawOutputs.visual} courseTitle={courseTitle} companyLogo={companyLogo} rawOutputs={rawOutputs} insertedVideos={allInsertedVideos} courseDuration={courseDuration} avatarTrainerId={avatarTrainerId} slideLayout={slideLayout} learnerNotesEnabled={learnerNotesEnabled} narratorSide={narratorSide} narratorEvery={narratorEvery} resourcesPanelEnabled={resourcesPanelEnabled} glossaryEnabled={glossaryEnabled} infographicsEnabled={infographicsEnabled} discussionEnabled={discussionEnabled} assessmentIntensity={assessmentIntensity} flipStylePreference={flipStylePreference} textLanguage={textLanguage} narratorLanguage={narratorLanguage} onUpdateVisualTopic={onUpdateVisualTopic} />;
       case "script":
         return <ScriptView raw={content} voiceRaw={rawOutputs.voice} />;
       case "outline":
@@ -1118,7 +1121,7 @@ export const OutputPanel: React.FC<OutputPanelProps> = ({ outputData, rawOutputs
           courseDuration={courseDuration}
           avatarTrainerId={avatarTrainerId}
           slideLayout={slideLayout}
-          learnerNotesEnabled={learnerNotesEnabled}
+          learnerNotesEnabled={learnerNotesEnabled} narratorSide={narratorSide} narratorEvery={narratorEvery}
           resourcesPanelEnabled={resourcesPanelEnabled}
           glossaryEnabled={glossaryEnabled}
           discussionEnabled={discussionEnabled}

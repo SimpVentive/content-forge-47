@@ -1,6 +1,7 @@
 import { resolveLessonContent, sequenceLessonSlides } from "@/lib/lessonContent";
 ﻿import { createPortal } from "react-dom";
 import React, { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from "react";
+import { narratorSideForSlide, type NarratorEvery, type NarratorSide } from "@/lib/narratorLayout";
 import { stepMouth, mouthFrameAt, type MouthFrame } from "@/lib/trainerMouth";
 import { fitSvgToContent } from "@/lib/svgFit";
 import { mouthTrackForAudioUrl } from "@/lib/mouthTrackStore";
@@ -1275,6 +1276,9 @@ export interface LearnerPreviewProps {
   insertedVideos?: InsertedVideo[];
   courseDuration?: string;
   learnerNotesEnabled?: boolean;
+  /** Which side the narrator sits on: right, left, or switching every 3 or 4 slides. */
+  narratorSide?: NarratorSide;
+  narratorEvery?: NarratorEvery;
   resourcesPanelEnabled?: boolean;
   glossaryEnabled?: boolean;
   discussionEnabled?: boolean;
@@ -1323,7 +1327,7 @@ const NO_VIDEOS: InsertedVideo[] = [];
 // mounted preview (or a re-open) can never narrate the same screen over the first.
 const NARRATION_START_EVENT = "contentforge:narration-start";
 
-export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, companyLogo, rawOutputs, onClose, insertedVideos = NO_VIDEOS, courseDuration, learnerNotesEnabled = true, resourcesPanelEnabled = true, glossaryEnabled = true, discussionEnabled = true, assessmentIntensity = "standard", avatarTrainerId, flipStylePreference, slideLayout, textLanguage, narratorLanguage, onUpdateVisualTopic, captionsEnabled = true, infographicsEnabled = true, standalone = false, exportMedia, onLearnerProgress }) => {
+export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, companyLogo, rawOutputs, onClose, insertedVideos = NO_VIDEOS, courseDuration, learnerNotesEnabled = true, narratorSide = "right", narratorEvery = 4, resourcesPanelEnabled = true, glossaryEnabled = true, discussionEnabled = true, assessmentIntensity = "standard", avatarTrainerId, flipStylePreference, slideLayout, textLanguage, narratorLanguage, onUpdateVisualTopic, captionsEnabled = true, infographicsEnabled = true, standalone = false, exportMedia, onLearnerProgress }) => {
   // Prefer the explicit narrator language; fall back to text language; final fallback English.
   const effectiveNarratorLanguage = narratorLanguage || textLanguage || "English";
   const selectedTrainer = AVATAR_TRAINERS.find((trainer) => trainer.id === avatarTrainerId) || AVATAR_TRAINERS[0];
@@ -1551,6 +1555,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const slide = slides[currentSlide];
+  const narratorOnLeft = narratorSideForSlide(currentSlide, slides.length, narratorSide, narratorEvery) === "left";
   const introImage = slide ? moduleIntroImages[slide.moduleIndex] || resolveIntroImage(slides, slide.moduleIndex) : undefined;
   useEffect(() => {
     if (standalone || !slide || slide.type !== "title" || introImage) return;
@@ -3150,7 +3155,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
 
         return (
           <div className="mx-auto w-full" key={currentSlide}>
-            <div className="learner-lesson-grid grid gap-6 items-stretch">
+            <div className={`learner-lesson-grid grid gap-6 items-stretch${narratorOnLeft ? " learner-lesson-grid--left" : ""}`}>
               <div className="relative flex min-w-0 flex-col px-6 pt-8 pb-7 md:px-9 md:pt-10 md:pb-9">
                 <div className="relative flex-1 overflow-hidden rounded-[8px] border border-[#d8deea] bg-white px-6 py-6 md:px-8 md:py-7">
                   <div className="absolute inset-0 opacity-[0.12] bg-[#dbe4f0]" />
@@ -3240,7 +3245,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                 </div>
               </div>
 
-              <div className="learner-lesson-guide min-w-0 space-y-5">
+              <div className={`learner-lesson-guide min-w-0 space-y-5${narratorOnLeft ? " learner-lesson-guide--left" : ""}`}>
                 {showSideVisual && (
                   <div className="overflow-hidden rounded-[28px] border p-3 shadow-sm"
                     style={{
@@ -3909,6 +3914,13 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
         }
         @container (min-width: 1200px) {
           .learner-lesson-grid { grid-template-columns: minmax(0, 1fr) 400px; }
+        }
+        @container (min-width: 900px) {
+          .learner-lesson-grid--left { grid-template-columns: 320px minmax(0, 1fr); }
+          .learner-lesson-guide--left { order: -1; }
+        }
+        @container (min-width: 1200px) {
+          .learner-lesson-grid--left { grid-template-columns: 400px minmax(0, 1fr); }
         }
         /* ── 3D lift for buttons ─────────────────────────────────────── */
         .learner-preview-3d button {
