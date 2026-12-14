@@ -115,11 +115,26 @@ export function splitSentences(text: string): string[] {
     const previous = sentences[sentences.length - 1];
     if (previous !== undefined && /^\d+[.)]$/.test(previous)) {
       sentences[sentences.length - 1] = `${previous} ${piece}`;
+    } else if (previous !== undefined && isDecimal(previous, piece)) {
+      sentences[sentences.length - 1] = `${previous}${piece}`;
+    } else if (previous !== undefined && endsInAbbreviation(previous)) {
+      sentences[sentences.length - 1] = `${previous} ${piece}`;
     } else {
       sentences.push(piece);
     }
   }
   return sentences;
+}
+
+// A full stop that does not end a sentence: titles (Mr. Mrs. Dr.), common abbreviations, initials (J. K.),
+// and decimals (3.5). The sentence stays together with the next piece.
+const ABBREVIATION_END = /(?:\b(?:mr|mrs|ms|dr|prof|st|jr|sr|vs|etc|no|inc|ltd|co|approx|e\.g|i\.e)|\b[A-Z])\.$/i;
+function endsInAbbreviation(previous: string): boolean {
+  return ABBREVIATION_END.test(previous);
+}
+// "3." followed by "5 percent" is the decimal 3.5, not two sentences.
+function isDecimal(previous: string, next: string): boolean {
+  return /\d\.$/.test(previous) && /^\d/.test(next);
 }
 
 /**
