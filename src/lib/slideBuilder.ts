@@ -185,7 +185,26 @@ export function splitToWordBudget(text: string, maxWords: number): string[] {
   });
 }
 
+/** A line with only [NEW SLIDE] starts a new slide. The marker itself never appears on screen. */
+export const NEW_SLIDE_MARKER = /^\s*\[NEW SLIDE\]\s*$/i;
+
 export function splitTopicContentIntoSlides(text: string, durationMinutes: number, maxLines = 10): SlideContentChunk[] {
+  if (text.split("\n").some((line) => NEW_SLIDE_MARKER.test(line))) {
+    const segments: string[] = [];
+    let current: string[] = [];
+    for (const line of text.split("\n")) {
+      if (NEW_SLIDE_MARKER.test(line)) {
+        segments.push(current.join("\n"));
+        current = [];
+      } else {
+        current.push(line);
+      }
+    }
+    segments.push(current.join("\n"));
+    return segments
+      .filter((segment) => segment.trim().length > 0)
+      .flatMap((segment) => splitTopicContentIntoSlides(segment, durationMinutes, maxLines));
+  }
   const lines = text
     .split("\n")
     .filter((line) => !line.match(/^#{1,3}\s/))
