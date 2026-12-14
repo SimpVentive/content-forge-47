@@ -275,6 +275,10 @@ interface Slide {
   topicTitle?: string;
   topicPartIndex?: number;
   topicPartCount?: number;
+  /** Size of the slide's picture: small, medium or full. Set when a user inserts or resizes it. */
+  visualImageSize?: "small" | "medium" | "full";
+  /** True when the picture was uploaded by a user (shown in full, not cropped). */
+  visualImageFromUpload?: boolean;
   content?: string;
   infographicSvg?: string;
   visualImageDataUrl?: string;
@@ -736,6 +740,8 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
             visualAltText: chunkIndex === 0 ? topicVisual?.alt_text : undefined,
             visualPrompt: chunkIndex === 0 ? topicVisual?.image_prompt : undefined,
             visualApproved: chunkIndex === 0 ? Boolean(topicVisual?.image_approved) : undefined,
+            visualImageSize: chunkIndex === 0 ? imageSizeOf(topicVisual?.image_size) : undefined,
+            visualImageFromUpload: chunkIndex === 0 ? topicVisual?.image_source === "upload" : undefined,
             contentTemplate: chunkIndex === 0 ? screenTemplate : "guided-notes",
           });
         });
@@ -845,6 +851,56 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
 
   return { modules, slides: carryDiagramsForward(sequenceLessonSlides(slides)) };
 }
+
+/* A user's picture: size choices and the width each one takes. */
+const IMAGE_SIZE_WIDTH: Record<"small" | "medium" | "full", string> = { small: "50%", medium: "75%", full: "100%" };
+function imageSizeOf(value: unknown): "small" | "medium" | "full" | undefined {
+  return value === "small" || value === "medium" || value === "full" ? value : undefined;
+}
+
+/** Shown on a text slide that has no picture: upload a file, choose its size, and place it on this slide. */
+const InsertImagePanel: React.FC<{ onSave: (dataUrl: string, mime: string, size: "small" | "medium" | "full") => void }> = ({ onSave }) => {
+  const [size, setSize] = useState<"small" | "medium" | "full">("medium");
+  const [pending, setPending] = useState<{ dataUrl: string; mime: string; name: string } | null>(null);
+  const pickFile = (file: File) => {
+    if (!file.type.startsWith("image/")) { toast.error("Choose an image file (PNG, JPG or WebP)."); return; }
+    if (file.size > 8 * 1024 * 1024) { toast.error("That image is over 8 MB. Choose a smaller one."); return; }
+    const reader = new FileReader();
+    reader.onload = () => setPending({ dataUrl: String(reader.result), mime: file.type, name: file.name });
+    reader.onerror = () => toast.error("The image could not be read. Try another file.");
+    reader.readAsDataURL(file);
+  };
+  return (
+    <div className="mb-5 rounded-[18px] border border-dashed border-[#9db4d3] bg-[#f5f8fd] p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="cursor-pointer rounded-full border border-[#d8deea] bg-white px-3 py-1.5 text-[12px] font-[800] text-[#1e3a5f]">
+          Insert image
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) pickFile(f); e.target.value = ""; }} />
+        </label>
+        {pending ? <span className="text-[12px] text-[#4b6592]">{pending.name}</span> : null}
+      </div>
+      {pending ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <label className="text-[12px] font-[800] text-[#1e3a5f]">
+            Size{" "}
+            <select value={size} onChange={(e) => setSize(e.target.value as "small" | "medium" | "full")}
+              className="ml-1 rounded-md border border-[#d8deea] bg-white px-2 py-1 text-[12px]">
+              <option value="small">Small (half width)</option>
+              <option value="medium">Medium (three quarters)</option>
+              <option value="full">Full width</option>
+            </select>
+          </label>
+          <button type="button" onClick={() => { onSave(pending.dataUrl, pending.mime, size); setPending(null); }}
+            className="rounded-full bg-[#1e3a5f] px-3 py-1.5 text-[12px] font-[800] text-white">
+            Place on this slide
+          </button>
+          <button type="button" onClick={() => setPending(null)} className="text-[12px] underline text-[#4b6592]">Cancel</button>
+        </div>
+      ) : null}
+    </div>
+  );
+};
 
 /* Confetti animation */
 const Confetti: React.FC = () => {
@@ -2467,6 +2523,22 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     }
   }, [currentVisualKey, onUpdateVisualTopic, slide]);
 
+  // Places an uploaded picture on a slide that has none. Stored where Regenerate stores its image.
+  const handleInsertImage = useCallback((dataUrl: string, mime: string, size: "small" | "medium" | "full") => {
+    if (!onUpdateVisualTopic || slide.type !== "content" || !slide.topicTitle) {
+      toast.error("Cannot place the image: visual editor isn't available in this preview.");
+      return;
+    }
+    onUpdateVisualTopic(slide.moduleTitle, slide.topicTitle as string, {
+      generated_image_data_url: dataUrl,
+      generated_image_mime_type: mime,
+      image_source: "upload",
+      image_size: size,
+      image_approved: true,
+    });
+    toast.success("Image placed on this slide");
+  }, [onUpdateVisualTopic, slide]);
+
   // Replace the slide's image with a file from the computer. It is stored where Regenerate stores its image,
   // so the preview, the flipbook and the SCORM export all show it.
   const replaceImageInputRef = useRef<HTMLInputElement>(null);
@@ -2488,6 +2560,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
       onUpdateVisualTopic(slide.moduleTitle, slide.topicTitle as string, {
         generated_image_data_url: String(reader.result),
         generated_image_mime_type: file.type,
+        image_source: "upload",
         image_approved: false,
       });
       toast.success("Image replaced");
@@ -2704,7 +2777,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
           <img
             src={slide.visualImageDataUrl}
             alt={slide.visualAltText || `${slide.topicTitle} visual`}
-            className="h-full w-full object-cover"
+            className={`h-full w-full ${slide.visualImageFromUpload ? "object-contain" : "object-cover"}`}
           />
         ) : slide.visualSvg ? (
           <div
@@ -2782,6 +2855,18 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
             >
               Replace image
             </button>
+            {slide.visualImageDataUrl ? (
+              <select
+                aria-label="Picture size"
+                value={slide.visualImageSize || "full"}
+                onChange={(e) => onUpdateVisualTopic?.(slide.moduleTitle, slide.topicTitle as string, { image_size: e.target.value })}
+                className="rounded-full border border-[#d8deea] bg-white px-2 py-1 text-[11px] font-[800] text-[#1e3a5f]"
+              >
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="full">Full width</option>
+              </select>
+            ) : null}
           </div>
         ) : null;
 
@@ -3066,21 +3151,13 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
         return (
           <div className="mx-auto w-full" key={currentSlide}>
             <div className="learner-lesson-grid grid gap-6 items-stretch">
-              <div className="relative flex min-w-0 flex-col px-6 pt-8 pb-7 md:px-9 md:pt-10 md:pb-9"
-                style={{
-                  background: "#E5EAF1",
-                  borderRadius: "32px",
-                  boxShadow: "0 24px 50px rgba(15,23,42,0.18)",
-                }}>
-                <div className="pointer-events-none absolute left-6 right-6 top-4 h-4 rounded-full md:left-9 md:right-9"
-                  style={{ background: "#CAD3DF", boxShadow: "inset 0 -1px 0 rgba(255,255,255,0.85), 0 2px 6px rgba(15,23,42,0.18)" }}
-                />
-                <div className="pointer-events-none absolute left-[18%] top-[10px] h-10 w-4 -translate-x-1/2 rounded-full border-2 border-[#505867] bg-[#f8fafc] md:left-[22%]" />
-                <div className="pointer-events-none absolute right-[18%] top-[10px] h-10 w-4 translate-x-1/2 rounded-full border-2 border-[#505867] bg-[#f8fafc] md:right-[22%]" />
-                <div className="relative flex-1 overflow-hidden rounded-[8px] border border-[#d8deea] bg-white px-6 py-6 md:px-8 md:py-7"
-                  style={{ boxShadow: "0 16px 30px rgba(15,23,42,0.08)" }}>
+              <div className="relative flex min-w-0 flex-col px-6 pt-8 pb-7 md:px-9 md:pt-10 md:pb-9">
+                <div className="relative flex-1 overflow-hidden rounded-[8px] border border-[#d8deea] bg-white px-6 py-6 md:px-8 md:py-7">
                   <div className="absolute inset-0 opacity-[0.12] bg-[#dbe4f0]" />
                   <div className="relative z-10">
+                    {!visualMarkup && slide.type === "content" && slide.topicTitle && onUpdateVisualTopic ? (
+                      <InsertImagePanel onSave={handleInsertImage} />
+                    ) : null}
                     {showHeroVisual && (
                       <div className="mb-5 overflow-hidden rounded-[18px] border border-[#d8deea] bg-[#eef3f8] p-3"
                         aria-label={slide.visualAltText || `${slide.topicTitle} illustration`}>
@@ -3091,7 +3168,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                           </div>
                           {visualControls}
                         </div>
-                        <div className="mx-auto aspect-[8/5] w-full overflow-hidden rounded-[14px]">
+                        <div className="mx-auto aspect-[8/5] w-full overflow-hidden rounded-[14px]" style={{ width: IMAGE_SIZE_WIDTH[slide.visualImageSize ?? "full"] }}>
                           {visualMarkup}
                         </div>
                         {visualState?.error ? <p className="mt-2 text-[12px] font-semibold text-red-600">{visualState.error}</p> : null}
