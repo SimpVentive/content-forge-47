@@ -829,6 +829,8 @@ const Index = () => {
             insertedVideos={previewVideos}
             courseDuration={courseParams?.duration}
             learnerNotesEnabled={courseParams?.learnerNotesEnabled}
+            narratorSide={courseParams?.narratorSide}
+            narratorEvery={courseParams?.narratorEvery}
             resourcesPanelEnabled={courseParams?.resourcesPanelEnabled}
             glossaryEnabled={courseParams?.glossaryEnabled}
             infographicsEnabled={courseParams?.infographicsEnabled}
@@ -1076,6 +1078,8 @@ const Index = () => {
             isRunning={isRunning}
             slideLayout={courseParams?.slideLayout}
             learnerNotesEnabled={courseParams?.learnerNotesEnabled}
+            narratorSide={courseParams?.narratorSide}
+            narratorEvery={courseParams?.narratorEvery}
             resourcesPanelEnabled={courseParams?.resourcesPanelEnabled}
             glossaryEnabled={courseParams?.glossaryEnabled}
             infographicsEnabled={courseParams?.infographicsEnabled}

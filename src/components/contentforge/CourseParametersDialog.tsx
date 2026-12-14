@@ -1,4 +1,5 @@
 ﻿import React, { useState, useMemo, useEffect } from "react";
+import type { NarratorEvery, NarratorSide } from "@/lib/narratorLayout";
 import { X, Settings2, AlertTriangle, Info, Check, Loader2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { TrainerGrid } from "./TrainerGrid";
@@ -23,6 +24,8 @@ export interface CourseParameters {
   assessmentRequired: boolean;
   assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[];
   learnerNotesEnabled: boolean;
+  narratorSide?: NarratorSide;
+  narratorEvery?: NarratorEvery;
   resourcesPanelEnabled: boolean;
   glossaryEnabled: boolean;
   discussionEnabled: boolean;
@@ -310,6 +313,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
   const [assessmentTypes, setAssessmentTypes] = useState<CourseParameters["assessmentTypes"]>(initialAssessmentTypes?.length ? initialAssessmentTypes : ["mcq"]);
   const [showAssessmentTypeSelector, setShowAssessmentTypeSelector] = useState(false);
   const [learnerNotesEnabled, setLearnerNotesEnabled] = useState(false);
+  const [narratorSide, setNarratorSide] = useState<NarratorSide>("right");
+  const [narratorEvery, setNarratorEvery] = useState<NarratorEvery>(4);
   const [resourcesPanelEnabled, setResourcesPanelEnabled] = useState(true);
   const [glossaryEnabled, setGlossaryEnabled] = useState(true);
   const [discussionEnabled, setDiscussionEnabled] = useState(true);
@@ -425,6 +430,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       assessmentRequired,
       assessmentTypes,
       learnerNotesEnabled,
+      narratorSide,
+      narratorEvery,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -470,6 +477,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       assessmentRequired,
       assessmentTypes,
       learnerNotesEnabled,
+      narratorSide,
+      narratorEvery,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -510,6 +519,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       assessmentRequired,
       assessmentTypes,
       learnerNotesEnabled,
+      narratorSide,
+      narratorEvery,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -1354,6 +1365,23 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
               </p>
             </div>
 
+            <div className="rounded-xl border-2 border-border p-3 space-y-2">
+              <p className="text-[13px] font-bold text-foreground">Narrator position</p>
+              <p className="text-[11px] text-foreground/70">Which side of the slide the narrator sits on.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={narratorSide} onChange={(e) => setNarratorSide(e.target.value as NarratorSide)} className="rounded-md border border-border bg-card px-2 py-1.5 text-[12px]">
+                  <option value="right">Right</option>
+                  <option value="left">Left</option>
+                  <option value="alternate">Switch sides</option>
+                </select>
+                {narratorSide === "alternate" ? (
+                  <select value={narratorEvery} onChange={(e) => setNarratorEvery(Number(e.target.value) as NarratorEvery)} className="rounded-md border border-border bg-card px-2 py-1.5 text-[12px]">
+                    <option value={3}>every 3 slides</option>
+                    <option value={4}>every 4 slides</option>
+                  </select>
+                ) : null}
+              </div>
+            </div>
             <button
               onClick={() => setLearnerNotesEnabled((prev) => !prev)}
               className={`w-full rounded-xl border-2 p-3 text-left transition-all ${
