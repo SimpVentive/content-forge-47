@@ -450,6 +450,11 @@ const Index = () => {
 
   const proceedWithGeneration = (selectedAssetIds: string[], params: CourseParameters, baseToggles = agentToggles, courseId = courseIdRef) => {
     if (isRunning || isStartingGeneration) return;
+    // Don't change content: an existing course is kept exactly as it is, and nothing is regenerated.
+    if (params.keepContent && rawOutputs.writer) {
+      toast.info("Content kept as it is. Nothing was regenerated.");
+      return;
+    }
 
     const effectiveToggles = getEffectiveAgentToggles(params, baseToggles);
     const pipelineLearningMode = params.learningType === "video"

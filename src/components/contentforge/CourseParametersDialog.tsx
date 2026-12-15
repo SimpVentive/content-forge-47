@@ -26,6 +26,8 @@ export interface CourseParameters {
   learnerNotesEnabled: boolean;
   narratorSide?: NarratorSide;
   narratorEvery?: NarratorEvery;
+  /** Keep the content as it is: no regeneration, and timing is locked. */
+  keepContent?: boolean;
   resourcesPanelEnabled: boolean;
   glossaryEnabled: boolean;
   discussionEnabled: boolean;
@@ -315,6 +317,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
   const [learnerNotesEnabled, setLearnerNotesEnabled] = useState(false);
   const [narratorSide, setNarratorSide] = useState<NarratorSide>("right");
   const [narratorEvery, setNarratorEvery] = useState<NarratorEvery>(4);
+  const [keepContent, setKeepContent] = useState(false);
   const [resourcesPanelEnabled, setResourcesPanelEnabled] = useState(true);
   const [glossaryEnabled, setGlossaryEnabled] = useState(true);
   const [discussionEnabled, setDiscussionEnabled] = useState(true);
@@ -432,6 +435,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       learnerNotesEnabled,
       narratorSide,
       narratorEvery,
+      keepContent,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -479,6 +483,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       learnerNotesEnabled,
       narratorSide,
       narratorEvery,
+      keepContent,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -521,6 +526,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       learnerNotesEnabled,
       narratorSide,
       narratorEvery,
+      keepContent,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -1203,10 +1209,21 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
                 </span>
               )}
             </div>
+            <label className="flex items-start gap-2 rounded-xl border border-border p-3 text-[13px]">
+              <input type="checkbox" className="mt-0.5" checked={keepContent} onChange={(e) => setKeepContent(e.target.checked)} />
+              <span>
+                <strong>Don't change content</strong>
+                <br />
+                <span className="text-[11px] text-muted-foreground">
+                  Keeps the script, slide breaks, images and narrator settings as they are. Timing is locked while this is ticked.
+                </span>
+              </span>
+            </label>
             <div className="flex flex-wrap gap-2">
               {DURATIONS.map((d) => (
                 <button
                   key={d.value}
+                  disabled={keepContent}
                   onClick={() => setDuration(d.value)}
                   className={`h-9 px-4 rounded-full text-[13px] border transition-all duration-200 ease-in-out ${
                     duration === d.value
