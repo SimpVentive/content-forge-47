@@ -630,7 +630,7 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
                   // The full learner player (slides, trainer narrator, narration audio, quiz, exit) in one package.
                   const hasVoice = !!rawOutputs.voice;
                   const { zip } = await createLearnerScormPackage(
-                    { courseTitle, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, companyLogo: null, narratorSide, narratorEvery },
+                    { courseTitle, rawOutputs, insertedVideos, courseDuration, avatarTrainerId, companyLogo: companyLogo ?? null, narratorSide, narratorEvery },
                     70,
                     (message) => toast.info(message, { duration: 2000 }),
                   );

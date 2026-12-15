@@ -710,11 +710,25 @@ export function useAgentPipeline() {
           };
         });
 
+        // A topic (or module) with no entry in the visual plan gets one, so a picture added to a text-only slide is kept.
+        const moduleKeyOf = (m: any) => normalizeTextKey(m?.module_title || m?.title || m?.name || "");
+        const topicKeyOf = (tv: any) => normalizeTextKey(tv?.topic_title || tv?.title || tv?.name || "");
+        const moduleEntry = modules.find((m: any) => moduleKeyOf(m) === normalizedModuleTitle);
+        const topicExists = Boolean(moduleEntry && (Array.isArray(moduleEntry.topic_visuals) ? moduleEntry.topic_visuals : []).some((tv: any) => topicKeyOf(tv) === normalizedTopicTitle));
+        let nextModules = updatedModules;
+        if (!moduleEntry) {
+          nextModules = [...updatedModules, { module_title: moduleTitle, topic_visuals: [{ topic_title: topicTitle, ...updates }] }];
+        } else if (!topicExists) {
+          nextModules = updatedModules.map((m: any) => moduleKeyOf(m) === normalizedModuleTitle
+            ? { ...m, topic_visuals: [...(Array.isArray(m.topic_visuals) ? m.topic_visuals : []), { topic_title: topicTitle, ...updates }] }
+            : m);
+        }
+
         return {
           ...prev,
           visual: JSON.stringify({
             ...visualData,
-            modules: updatedModules,
+            modules: nextModules,
           }),
         };
       } catch {
