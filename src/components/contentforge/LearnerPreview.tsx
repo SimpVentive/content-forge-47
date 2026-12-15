@@ -860,7 +860,11 @@ function imageSizeOf(value: unknown): "small" | "medium" | "full" | undefined {
 }
 
 /** Shown on a text slide that has no picture: upload a file, choose its size, and place it on this slide. */
-const InsertImagePanel: React.FC<{ onSave: (dataUrl: string, mime: string, size: "small" | "medium" | "full") => void }> = ({ onSave }) => {
+const InsertImagePanel: React.FC<{
+  onSave: (dataUrl: string, mime: string, size: "small" | "medium" | "full") => void;
+  onGenerate: () => void;
+  generating: boolean;
+}> = ({ onSave, onGenerate, generating }) => {
   const [size, setSize] = useState<"small" | "medium" | "full">("medium");
   const [pending, setPending] = useState<{ dataUrl: string; mime: string; name: string } | null>(null);
   const pickFile = (file: File) => {
@@ -874,6 +878,10 @@ const InsertImagePanel: React.FC<{ onSave: (dataUrl: string, mime: string, size:
   return (
     <div className="mb-5 rounded-[18px] border border-dashed border-[#9db4d3] bg-[#f5f8fd] p-4">
       <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={onGenerate} disabled={generating}
+          className="rounded-full border border-[#d8deea] bg-white px-3 py-1.5 text-[12px] font-[800] text-[#1e3a5f] disabled:opacity-60">
+          {generating ? "Generating…" : "Generate image"}
+        </button>
         <label className="cursor-pointer rounded-full border border-[#d8deea] bg-white px-3 py-1.5 text-[12px] font-[800] text-[#1e3a5f]">
           Insert image
           <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
@@ -2544,6 +2552,41 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     toast.success("Image placed on this slide");
   }, [onUpdateVisualTopic, slide]);
 
+  // Generates a new picture for a slide that has none, with the same generator Regenerate uses. Runs only on a click.
+  const [generatingNewImage, setGeneratingNewImage] = useState(false);
+  const handleGenerateNewImage = useCallback(async () => {
+    if (!onUpdateVisualTopic || slide.type !== "content" || !slide.topicTitle) {
+      toast.error("Cannot generate an image: visual editor isn't available in this preview.");
+      return;
+    }
+    setGeneratingNewImage(true);
+    try {
+      const { supabase } = await import("@/integrations/supabase/client");
+      const { data, error } = await supabase.functions.invoke("generate-slide-image", {
+        body: {
+          prompt: slide.visualPrompt || `A realistic workplace training scene for ${slide.topicTitle}.`,
+          moduleTitle: slide.moduleTitle,
+          topicTitle: slide.topicTitle,
+          altText: slide.visualAltText || `AI-generated visual for ${slide.topicTitle}`,
+        },
+      });
+      if (error || !data?.imageDataUrl) {
+        throw new Error(data?.error || error?.message || "Image generation failed");
+      }
+      onUpdateVisualTopic(slide.moduleTitle, slide.topicTitle as string, {
+        generated_image_data_url: data.imageDataUrl,
+        generated_image_mime_type: data.mimeType || "image/png",
+        image_source: "generated",
+        image_approved: false,
+      });
+      toast.success("Image generated");
+    } catch (error) {
+      toast.error(`Image not generated: ${error instanceof Error ? error.message : "please try again"}`);
+    } finally {
+      setGeneratingNewImage(false);
+    }
+  }, [onUpdateVisualTopic, slide]);
+
   // Replace the slide's image with a file from the computer. It is stored where Regenerate stores its image,
   // so the preview, the flipbook and the SCORM export all show it.
   const replaceImageInputRef = useRef<HTMLInputElement>(null);
@@ -3161,7 +3204,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                   <div className="absolute inset-0 opacity-[0.12] bg-[#dbe4f0]" />
                   <div className="relative z-10">
                     {!visualMarkup && slide.type === "content" && slide.topicTitle && onUpdateVisualTopic ? (
-                      <InsertImagePanel onSave={handleInsertImage} />
+                      <InsertImagePanel onSave={handleInsertImage} onGenerate={handleGenerateNewImage} generating={generatingNewImage} />
                     ) : null}
                     {showHeroVisual && (
                       <div className="mb-5 overflow-hidden rounded-[18px] border border-[#d8deea] bg-[#eef3f8] p-3"
