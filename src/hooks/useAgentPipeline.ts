@@ -29,6 +29,7 @@ import { enhanceScriptGenerationPrompt, enhanceAssessmentGenerationPrompt, type 
 import { checkAndPrepareAsset, recordAssetUsage, type SelectedAsset } from "@/lib/pipelineAssetIntegration";
 import { describeImageFailure, requireNarrativeImages } from "@/lib/imageGenerationFailure";
 import { isCutOff } from "@/lib/replyCompleteness";
+import { containsNarratorWord, prepareVerbatimScript } from "@/lib/verbatimScript";
 
 type SlideLayoutParams = {
   maxLines?: number;
@@ -880,7 +881,7 @@ export function useAgentPipeline() {
     return diagrams;
   };
 
-  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
+  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
     cancelledRef.current = false;
     setIsRunning(true);
     setAgentStatuses(initialStatuses());
@@ -1102,7 +1103,17 @@ Do NOT create modules or topics based on production notes. All modules/topics mu
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 3: Writer (per-module calls to avoid truncation) ────
-      {
+      // Don't change content: the uploaded script is used word for word. Production labels are removed; the Writer, Quality and Voice rewrites are skipped.
+      const keepVerbatim = Boolean(params?.keepContent) && inputText.trim().length > 0;
+      if (keepVerbatim) {
+        writerResult = prepareVerbatimScript(inputText);
+        setStatus("writer", "complete");
+        setRawOutputs((prev) => ({ ...prev, writer: writerResult, diagrams: "{}" }));
+        setOutputData((prev) => ({ ...prev, script: writerResult }));
+        addLog(`Writer: Don't change content is on. The uploaded script is used word for word (${countWords(writerResult)} words).`);
+        if (containsNarratorWord(writerResult)) addLog("Writer: warning, the word 'narrator' is still in the script.");
+      }
+      if (!keepVerbatim) {
         // Teaching content is mandatory, even when a saved toggle disables the writer.
         if (toggles["writer"] === false) addLog("Writer Agent: Enabled because lessons are required before assessments.");
         setStatus("writer", "running");
@@ -1297,7 +1308,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 3b: Quality Reviewer ────
-      if (toggles["quality"] !== false) {
+      if (toggles["quality"] !== false && !keepVerbatim) {
         setStatus("quality", "running");
         addLog("Quality Reviewer: Scoring instructional quality and revising weak sections...");
         qualityResult = await runAgentWithLanguage(
@@ -1952,7 +1963,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 8: Voice & Narration ────
-      if (toggles["voice"] !== false) {
+      if (toggles["voice"] !== false && !keepVerbatim) {
         setStatus("voice", "running");
         addLog("Voice Agent: Reformatting script for narration...");
         const narratorInfo = params?.avatarTrainerId ? `\nNARRATOR SPECIFICATION:\n- Selected Avatar/Trainer: ${params.avatarTrainerId}\n- Character Ethnicity: ${params?.characterEthnicity || 'diverse'}\n- CRITICAL: Voice must match the selected narrator. Do NOT override or ignore this specification.` : "";
