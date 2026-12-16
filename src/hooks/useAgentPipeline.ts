@@ -30,6 +30,7 @@ import { checkAndPrepareAsset, recordAssetUsage, type SelectedAsset } from "@/li
 import { describeImageFailure, requireNarrativeImages } from "@/lib/imageGenerationFailure";
 import { isCutOff } from "@/lib/replyCompleteness";
 import { containsNarratorWord, prepareVerbatimScript } from "@/lib/verbatimScript";
+import { applyDocumentPictures } from "@/lib/documentImageAssignment";
 
 type SlideLayoutParams = {
   maxLines?: number;
@@ -881,7 +882,7 @@ export function useAgentPipeline() {
     return diagrams;
   };
 
-  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
+  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
     cancelledRef.current = false;
     setIsRunning(true);
     setAgentStatuses(initialStatuses());
@@ -1612,6 +1613,20 @@ ZERO-REPETITION RULE — ABSOLUTE:
         addLog("Visual Design Agent: Generating SVG infographics and AI scene visuals...");
         try {
           const visParsed = JSON.parse(visualResult || "{}");
+          if (keepVerbatim) {
+            // Pictures from the uploaded document go on the topics in order; AI pictures only if the user allows them.
+            const docPictures = params?.documentImages ?? [];
+            const placement = applyDocumentPictures(visParsed.modules || [], docPictures, {
+              useDocumentImages: params?.useDocumentImages !== false,
+              useAiImages: params?.useAiImages !== false,
+            });
+            if (docPictures.length > 0 && placement.placed === 0 && params?.useDocumentImages !== false) {
+              addLog("Visual Design Agent: The document has pictures but none could be placed (no visual plan for its topics).");
+            } else if (placement.placed > 0) {
+              addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
+            }
+            if (placement.withoutPicture > 0) addLog(`Visual Design Agent: ${placement.withoutPicture} topic(s) have no picture (AI pictures are off).`);
+          }
           const visModules = visParsed.modules || [];
           const archParsed = JSON.parse(archResult || "{}");
           const archMods = archParsed.modules || archParsed.course_structure?.modules || archParsed.course_modules || [];

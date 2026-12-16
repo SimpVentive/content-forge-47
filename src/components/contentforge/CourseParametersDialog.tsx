@@ -28,6 +28,10 @@ export interface CourseParameters {
   narratorEvery?: NarratorEvery;
   /** Keep the content as it is: no regeneration, and timing is locked. */
   keepContent?: boolean;
+  /** With keepContent: use the pictures that are in the uploaded document, in order. */
+  useDocumentImages?: boolean;
+  /** With keepContent: topics without a document picture get an AI-generated picture. */
+  useAiImages?: boolean;
   resourcesPanelEnabled: boolean;
   glossaryEnabled: boolean;
   discussionEnabled: boolean;
@@ -318,6 +322,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
   const [narratorSide, setNarratorSide] = useState<NarratorSide>("right");
   const [narratorEvery, setNarratorEvery] = useState<NarratorEvery>(4);
   const [keepContent, setKeepContent] = useState(false);
+  const [useDocumentImages, setUseDocumentImages] = useState(true);
+  const [useAiImages, setUseAiImages] = useState(true);
   const [resourcesPanelEnabled, setResourcesPanelEnabled] = useState(true);
   const [glossaryEnabled, setGlossaryEnabled] = useState(true);
   const [discussionEnabled, setDiscussionEnabled] = useState(true);
@@ -436,6 +442,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       narratorSide,
       narratorEvery,
       keepContent,
+      useDocumentImages,
+      useAiImages,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -484,6 +492,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       narratorSide,
       narratorEvery,
       keepContent,
+      useDocumentImages,
+      useAiImages,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -527,6 +537,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
       narratorSide,
       narratorEvery,
       keepContent,
+      useDocumentImages,
+      useAiImages,
       resourcesPanelEnabled,
       glossaryEnabled,
       discussionEnabled,
@@ -1212,13 +1224,37 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
             <label className="flex items-start gap-2 rounded-xl border border-border p-3 text-[13px]">
               <input type="checkbox" className="mt-0.5" checked={keepContent} onChange={(e) => setKeepContent(e.target.checked)} />
               <span>
-                <strong>Don't change content</strong>
+                <strong>Use uploaded document without change</strong>
                 <br />
                 <span className="text-[11px] text-muted-foreground">
-                  Keeps the script, slide breaks, images and narrator settings as they are. Timing is locked while this is ticked.
+                  Uses the uploaded wording exactly. The word "Narrator" and stage notes are removed. Timing is locked while this is ticked.
                 </span>
               </span>
             </label>
+            {keepContent && (
+              <div className="ml-6 flex flex-col gap-2 rounded-xl border border-border p-3 text-[13px]">
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5" checked={useDocumentImages} onChange={(e) => setUseDocumentImages(e.target.checked)} />
+                  <span>
+                    <strong>Use the pictures in the document</strong>
+                    <br />
+                    <span className="text-[11px] text-muted-foreground">
+                      Placed in the order they appear in the file, one per topic.
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5" checked={useAiImages} onChange={(e) => setUseAiImages(e.target.checked)} />
+                  <span>
+                    <strong>Use AI-generated pictures</strong>
+                    <br />
+                    <span className="text-[11px] text-muted-foreground">
+                      For topics that have no picture from the document. If unticked, those topics have no picture.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {DURATIONS.map((d) => (
                 <button

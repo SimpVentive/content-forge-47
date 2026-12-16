@@ -67,6 +67,7 @@ const Index = () => {
   const { videoSettings, learningMode, setLearningMode } = useContentForge();
   const [courseTitle, setCourseTitle] = useState(SAMPLE_TITLE);
   const [inputText, setInputText] = useState(SAMPLE_NOTES);
+  const [documentImages, setDocumentImages] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
   const [agentToggles, setAgentToggles] = useState<Record<string, boolean>>(() => {
     const base = Object.fromEntries(AGENTS.map((a) => [a.id, true]));
     if (learningType === "video") {
@@ -348,6 +349,7 @@ const Index = () => {
     setCurrentDraftId(draft.id);
     setCourseTitle(draft.title || "");
     setInputText(draft.inputText || "");
+    setDocumentImages([]);
     setCourseParams(draft.courseParams || null);
     setCompanyLogo(draft.courseParams?.companyLogo || null);
     setWorkflowClips(Array.isArray(draft.workflowClips) ? draft.workflowClips : []);
@@ -372,6 +374,7 @@ const Index = () => {
     setCurrentDraftId(null);
     setCourseTitle("");
     setInputText("");
+    setDocumentImages([]);
     setCourseParams(null);
     setCompanyLogo(null);
     setWorkflowClips([]);
@@ -485,6 +488,7 @@ const Index = () => {
           contentType,
           titleSpans,
           companyLogo,
+          documentImages,
           learningMode: pipelineLearningMode,
           videoSettings: effectiveVideoSettings,
         }, selectedAssetsData, courseId, profile?.id).catch((err) => {
@@ -891,6 +895,7 @@ const Index = () => {
               setCourseTitle={setCourseTitle}
               inputText={inputText}
               setInputText={setInputText}
+              setDocumentImages={setDocumentImages}
               onGenerate={handleGenerateClick}
               onStop={stopPipeline}
               isRunning={isRunning}

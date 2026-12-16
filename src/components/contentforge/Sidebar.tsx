@@ -15,6 +15,8 @@ interface SidebarProps {
   setCourseTitle: (v: string) => void;
   inputText: string;
   setInputText: (v: string) => void;
+  /** Pictures found in the uploaded Word/PowerPoint file, in order. Empty for other uploads. */
+  setDocumentImages?: (images: { name: string; mimeType: string; dataUrl: string }[]) => void;
   onGenerate: () => void;
   onStop: () => void;
   isRunning: boolean;
@@ -134,7 +136,7 @@ const MIME_MAP: Record<string, string> = {
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({
-  courseTitle, setCourseTitle, inputText, setInputText,
+  courseTitle, setCourseTitle, inputText, setInputText, setDocumentImages,
   onGenerate, onStop, isRunning,
   isStartingGeneration = false,
   contentType = "learning-course",
@@ -192,6 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
 
     let extractedText = "";
+    setDocumentImages?.([]);
 
     if (isBinaryFile(file.name)) {
       // Show extracting state
@@ -229,6 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         if (error) throw new Error(error.message);
         if (data?.error) throw new Error(data.error);
+        setDocumentImages?.(Array.isArray(data?.images) ? data.images : []);
 
         if (data?.unsupported) {
           extractedText = `[Document] Uploaded: ${file.name} (${(file.size / 1024).toFixed(0)} KB)\n\nWarning: ${data.message || "Please paste the content directly."}`;
@@ -541,7 +545,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {contentMode === "paste" && (
               <textarea
                 value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
+                onChange={(e) => { setInputText(e.target.value); setDocumentImages?.([]); }}
                 rows={6}
                 className="w-full border-[1.5px] border-slate-300 rounded-lg px-4 py-3 text-[13px] leading-[1.6] text-slate-900 bg-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 resize-none transition-all duration-200"
                 placeholder="Paste subject matter notes..."

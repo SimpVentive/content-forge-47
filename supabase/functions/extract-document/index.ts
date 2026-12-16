@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { MIN_PICTURE_BYTES, imagesInPartOrder, relsPathFor } from "./documentImages.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -73,6 +74,52 @@ async function extractDocx(bytes: Uint8Array): Promise<string> {
   return extractFromZipXml(bytes, (p) => p === "word/document.xml");
 }
 
+// Pictures in a .docx or .pptx, in the order they appear. Each is returned as a data URL.
+const MAX_DOCUMENT_IMAGES = 30;
+const MAX_DOCUMENT_IMAGE_BYTES = 12 * 1024 * 1024; // total, before base64
+
+function bytesToBase64(data: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < data.length; i += chunk) {
+    bin += String.fromCharCode(...data.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function extractDocumentImages(bytes: Uint8Array, isPptx: boolean) {
+  const { unzipSync, strFromU8 } = await import("https://esm.sh/fflate@0.8.2");
+  const files = unzipSync(bytes);
+  let parts: string[];
+  if (isPptx) {
+    parts = Object.keys(files)
+      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+      .sort((a, b) => parseInt(a.match(/slide(\d+)\.xml/)![1], 10) - parseInt(b.match(/slide(\d+)\.xml/)![1], 10));
+  } else {
+    parts = ["word/document.xml"].filter((p) => files[p]);
+  }
+  const out: { name: string; mimeType: string; dataUrl: string }[] = [];
+  let totalBytes = 0;
+  for (const part of parts) {
+    if (!files[part]) continue;
+    const relsFile = files[relsPathFor(part)];
+    const refs = imagesInPartOrder(part, strFromU8(files[part]), relsFile ? strFromU8(relsFile) : "");
+    for (const ref of refs) {
+      if (out.length >= MAX_DOCUMENT_IMAGES) return out;
+      const data = files[ref.path];
+      if (!data || data.length < MIN_PICTURE_BYTES) continue;
+      if (totalBytes + data.length > MAX_DOCUMENT_IMAGE_BYTES) return out;
+      totalBytes += data.length;
+      out.push({
+        name: ref.path.split("/").pop() || ref.path,
+        mimeType: ref.mimeType,
+        dataUrl: `data:${ref.mimeType};base64,${bytesToBase64(data)}`,
+      });
+    }
+  }
+  return out;
+}
+
 async function extractXlsx(bytes: Uint8Array): Promise<string> {
   // Pull shared strings + sheet cell text
   const { unzipSync, strFromU8 } = await import("https://esm.sh/fflate@0.8.2");
@@ -109,6 +156,15 @@ serve(async (req) => {
       try {
         const bytes = base64ToUint8Array(fileBase64);
         let text = "";
+        // Pictures are read separately; a failure there must not stop the text.
+        let images: { name: string; mimeType: string; dataUrl: string }[] = [];
+        if (lowerName.endsWith(".pptx") || lowerName.endsWith(".docx")) {
+          try {
+            images = await extractDocumentImages(bytes, lowerName.endsWith(".pptx"));
+          } catch (imgErr) {
+            console.error("Document image extract error:", imgErr);
+          }
+        }
         if (lowerName.endsWith(".pptx")) text = await extractPptx(bytes);
         else if (lowerName.endsWith(".docx")) text = await extractDocx(bytes);
         else text = await extractXlsx(bytes);
@@ -121,7 +177,7 @@ serve(async (req) => {
           }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
         }
 
-        return new Response(JSON.stringify({ text }), {
+        return new Response(JSON.stringify({ text, images }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       } catch (e) {
