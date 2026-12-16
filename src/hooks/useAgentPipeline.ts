@@ -1609,26 +1609,43 @@ ZERO-REPETITION RULE — ABSOLUTE:
           }
         }
 
+        // ── Document pictures (Don't change content) ──
+        // Runs before the SVG pass and does not depend on its JSON parse, so pictures are never lost to a parse error there.
+        if (keepVerbatim) {
+          const docPictures = params?.documentImages ?? [];
+          let docVisual: any = {};
+          try { docVisual = JSON.parse(visualResult || "{}") || {}; } catch { docVisual = {}; }
+          if (!Array.isArray(docVisual.modules) || docVisual.modules.length === 0) {
+            let archForDocs: any[] = [];
+            try {
+              const a = JSON.parse(archResult || "{}");
+              archForDocs = a.modules || a.course_structure?.modules || a.course_modules || [];
+            } catch { archForDocs = []; }
+            docVisual.modules = archForDocs.map((am: any) => ({
+              module_title: am?.module_title || am?.title || "",
+              topic_visuals: (am?.topics || am?.sections || [])
+                .map((t: any) => ({ topic_title: typeof t === "string" ? t : t.topic_title || t.title || t.name || "" }))
+                .filter((tv: any) => tv.topic_title),
+            }));
+          }
+          const placement = applyDocumentPictures(docVisual.modules, docPictures, {
+            useDocumentImages: params?.useDocumentImages !== false,
+            useAiImages: params?.useAiImages !== false,
+          });
+          if (docPictures.length === 0) addLog("Visual Design Agent: The uploaded file has no pictures to place.");
+          else if (placement.placed === 0) addLog("Visual Design Agent: The document has pictures but none could be placed (no topics).");
+          else addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
+          // Placement is by order. Each line shows the picture and the topic it went on, so a wrong one can be spotted and replaced.
+          for (const a of placement.assignments) addLog(`Visual Design Agent: Document picture "${a.picture}" → topic "${a.topic}"`);
+          if (placement.withoutPicture > 0) addLog(`Visual Design Agent: ${placement.withoutPicture} topic(s) have no picture (AI pictures are off).`);
+          visualResult = JSON.stringify(docVisual);
+          setRawOutputs((prev) => ({ ...prev, visual: visualResult }));
+        }
+
         // ── SVG Generation Pass ──
         addLog("Visual Design Agent: Generating SVG infographics and AI scene visuals...");
         try {
           const visParsed = JSON.parse(visualResult || "{}");
-          if (keepVerbatim) {
-            // Pictures from the uploaded document go on the topics in order; AI pictures only if the user allows them.
-            const docPictures = params?.documentImages ?? [];
-            const placement = applyDocumentPictures(visParsed.modules || [], docPictures, {
-              useDocumentImages: params?.useDocumentImages !== false,
-              useAiImages: params?.useAiImages !== false,
-            });
-            if (docPictures.length > 0 && placement.placed === 0 && params?.useDocumentImages !== false) {
-              addLog("Visual Design Agent: The document has pictures but none could be placed (no visual plan for its topics).");
-            } else if (placement.placed > 0) {
-              addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
-            }
-            // Placement is by order. Each line shows the picture and the topic it was put on, so a wrong one can be spotted and replaced.
-            for (const a of placement.assignments) addLog(`Visual Design Agent: Document picture "${a.picture}" → topic "${a.topic}"`);
-            if (placement.withoutPicture > 0) addLog(`Visual Design Agent: ${placement.withoutPicture} topic(s) have no picture (AI pictures are off).`);
-          }
           const visModules = visParsed.modules || [];
           const archParsed = JSON.parse(archResult || "{}");
           const archMods = archParsed.modules || archParsed.course_structure?.modules || archParsed.course_modules || [];
@@ -1642,7 +1659,8 @@ ZERO-REPETITION RULE — ABSOLUTE:
             const topics = (am?.topics || am?.sections || []).map((t: any) => typeof t === "string" ? t : t.topic_title || t.title || t.name || "").filter(Boolean);
             const layoutType = vm.slide_layout || "Standard";
             
-            if (params?.infographicsEnabled === false) {
+            // Don't change content: the app does not add its own infographics to the user's material.
+            if (params?.infographicsEnabled === false || keepVerbatim) {
               svgs.push("");
             } else {
             addLog(`Visual Design Agent: Generating SVG ${si+1}/${visModules.length}...`);
