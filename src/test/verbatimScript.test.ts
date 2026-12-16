@@ -21,6 +21,11 @@ describe("prepareVerbatimScript", () => {
       .toBe("We start here.");
   });
 
+  it("removes IMAGE PLACEHOLDER lines, bracketed or not", () => {
+    expect(prepareVerbatimScript("IMAGE PLACEHOLDER - Slide 2: Pillars of a circular economy\nWe start here."))
+      .toBe("We start here.");
+  });
+
   it("removes 'On screen, not spoken' notes", () => {
     expect(prepareVerbatimScript("On screen, not spoken: Key takeaways\nThe main point is clear."))
       .toBe("The main point is clear.");

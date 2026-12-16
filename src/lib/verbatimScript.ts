@@ -8,12 +8,14 @@
 const NARRATOR_LABEL = /^\s*narrator\s*[:\-–—]\s*/i;
 const BRACKETED_ONLY = /^\s*\[[^\]]*\]\s*$/;
 const ON_SCREEN_NOTE = /^\s*\(?\s*on[- ]screen\b[^\n]*not spoken[^\n]*$/i;
+const IMAGE_PLACEHOLDER = /^\s*\[?\s*IMAGE PLACEHOLDER\b/i;
 
 export function prepareVerbatimScript(source: string): string {
   const kept: string[] = [];
   for (const rawLine of source.replace(/\r\n?/g, "\n").split("\n")) {
     if (BRACKETED_ONLY.test(rawLine)) continue;
     if (ON_SCREEN_NOTE.test(rawLine)) continue;
+    if (IMAGE_PLACEHOLDER.test(rawLine)) continue;
     const line = rawLine.replace(NARRATOR_LABEL, "");
     // A line that was only "Narrator:" becomes empty; drop it rather than leave a blank line.
     if (rawLine.trim() !== "" && line.trim() === "") continue;

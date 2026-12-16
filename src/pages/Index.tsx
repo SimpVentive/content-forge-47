@@ -121,6 +121,8 @@ const Index = () => {
   const { selectedAssets, handleAssetsSelected } = useAssetMatching();
   const hasProcessedAssetNav = useRef(false);
   const prevIsRunning = useRef(false);
+  // The uploaded text the current course was generated from. Used to tell a new upload from the same one.
+  const lastRunSourceRef = useRef<string | null>(null);
 
   const {
     agents,
@@ -454,7 +456,7 @@ const Index = () => {
   const proceedWithGeneration = (selectedAssetIds: string[], params: CourseParameters, baseToggles = agentToggles, courseId = courseIdRef) => {
     if (isRunning || isStartingGeneration) return;
     // Don't change content: an existing course is kept exactly as it is, and nothing is regenerated.
-    if (params.keepContent && rawOutputs.writer) {
+    if (params.keepContent && rawOutputs.writer && lastRunSourceRef.current === inputText) {
       toast.info("Content kept as it is. Nothing was regenerated.");
       return;
     }
@@ -483,6 +485,7 @@ const Index = () => {
 
     window.setTimeout(() => {
       try {
+        lastRunSourceRef.current = inputText;
         void runPipeline(courseTitle, inputText, effectiveToggles, {
           ...params,
           contentType,
