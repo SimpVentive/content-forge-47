@@ -3331,7 +3331,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                         {trainerName}'s Guide
                       </p>
                       <p className="text-[12px] font-medium" style={{ color: "#475569" }}>
-                        Narrator panel for quick explanation and examples.
+                        Guide panel for quick explanation and examples.
                       </p>
                     </div>
                   </div>
