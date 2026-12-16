@@ -12,6 +12,15 @@ describe("prepareVerbatimScript", () => {
       .toBe("Welcome to the course.\nLet us begin.");
   });
 
+  it("removes other speaker labels such as Lady:", () => {
+    expect(prepareVerbatimScript("Lady: Welcome you to the course.")).toBe("Welcome you to the course.");
+  });
+
+  it("turns a Slide N heading into a new-slide break and keeps its title", () => {
+    expect(prepareVerbatimScript("Slide 2 · Renvion at a glance\nNarrator: Thirty years of excellence."))
+      .toBe("[NEW SLIDE]\nRenvion at a glance\nThirty years of excellence.");
+  });
+
   it("drops a line that is only the Narrator label", () => {
     expect(prepareVerbatimScript("Narrator:\nWelcome.")).toBe("Welcome.");
   });
