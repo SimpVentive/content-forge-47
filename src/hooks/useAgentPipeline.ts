@@ -1625,6 +1625,8 @@ ZERO-REPETITION RULE — ABSOLUTE:
             } else if (placement.placed > 0) {
               addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
             }
+            // Placement is by order. Each line shows the picture and the topic it was put on, so a wrong one can be spotted and replaced.
+            for (const a of placement.assignments) addLog(`Visual Design Agent: Document picture "${a.picture}" → topic "${a.topic}"`);
             if (placement.withoutPicture > 0) addLog(`Visual Design Agent: ${placement.withoutPicture} topic(s) have no picture (AI pictures are off).`);
           }
           const visModules = visParsed.modules || [];

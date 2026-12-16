@@ -25,7 +25,7 @@ describe("applyDocumentPictures", () => {
     expect(a.image_needed).toBe(false);
     expect(b.image_needed).toBe(false); // was never planned, stays as planned
     expect(c.image_needed).toBe(true);  // no picture left, so AI keeps it
-    expect(result).toEqual({ placed: 1, unused: 0, withoutPicture: 0 });
+    expect(result).toEqual({ placed: 1, unused: 0, withoutPicture: 0, assignments: [{ topic: "A", picture: "image1.png" }] });
   });
 
   it("turns AI pictures off for topics without a document picture", () => {

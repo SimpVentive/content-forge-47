@@ -38,6 +38,8 @@ export interface DocumentImageResult {
   unused: number;
   /** Topics that will get no picture because AI pictures are off. */
   withoutPicture: number;
+  /** Which picture went to which topic, in order, for the pipeline log. */
+  assignments: { topic: string; picture: string }[];
 }
 
 export function applyDocumentPictures(
@@ -55,6 +57,7 @@ export function applyDocumentPictures(
   let next = 0;
   let placed = 0;
   let withoutPicture = 0;
+  const assignments: { topic: string; picture: string }[] = [];
   for (const tv of topics) {
     if (policy.useDocumentImages && next < pictures.length) {
       const picture = pictures[next++];
@@ -65,6 +68,7 @@ export function applyDocumentPictures(
       tv.image_approved = true;
       tv.image_needed = false;
       placed++;
+      assignments.push({ topic: String(tv.topic_title || `Topic ${placed}`), picture: picture.name });
       continue;
     }
     if (!policy.useAiImages) {
@@ -73,5 +77,5 @@ export function applyDocumentPictures(
     }
   }
 
-  return { placed, unused: Math.max(0, pictures.length - next), withoutPicture };
+  return { placed, unused: Math.max(0, pictures.length - next), withoutPicture, assignments };
 }
