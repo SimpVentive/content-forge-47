@@ -269,6 +269,8 @@ function buildFlipChartLines(
 type SlideType = "title" | "content" | "assessment" | "summary" | "video" | "narrative-flipbook";
 
 interface Slide {
+  /** Heading taken from the script ("# ..." line). Shown instead of the topic title when present. */
+  slideHeading?: string;
   type: SlideType;
   moduleIndex: number;
   moduleTitle: string;
@@ -732,6 +734,7 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
             topicPartIndex: chunkIndex,
             topicPartCount: contentChunks.length,
             content: chunk.text,
+            slideHeading: chunk.heading,
             wasTrimmedForLayout: chunk.wasTrimmed,
             infographicSvg: ti === 0 && chunkIndex === 0 ? infographicDescription : undefined,
             diagram: chunkIndex === diagramChunkIndex ? diagram : undefined,
@@ -2762,7 +2765,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <p className="text-[11px] font-[900] uppercase tracking-[0.18em] text-[#5f7b9e]">Interactive Story</p>
-                  <h2 className="mt-1 text-[32px] font-[900] leading-tight text-[#123d78]">{slide.topicTitle}</h2>
+                  <h2 className="mt-1 text-[32px] font-[900] leading-tight text-[#123d78]">{slide.slideHeading || slide.topicTitle}</h2>
                   <p className="mt-2 text-[14px] text-[#5f7898]">{narrative.topicObjective}</p>
                 </div>
               </div>
@@ -2929,7 +2932,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <p className="text-[11px] font-[900] uppercase tracking-[0.18em] text-[#5f7b9e]">Scenario</p>
-                      <h2 className="mt-1 text-[32px] font-[900] leading-tight text-[#123d78]">{slide.topicTitle}</h2>
+                      <h2 className="mt-1 text-[32px] font-[900] leading-tight text-[#123d78]">{slide.slideHeading || slide.topicTitle}</h2>
                     </div>
                     {visualControls}
                   </div>
@@ -2996,7 +2999,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                 <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <p className="text-[12px] font-[900] uppercase tracking-[0.18em] text-[#5f7b9e]">Consolidation Screen</p>
-                    <h2 className="mt-2 text-[34px] font-[900] leading-tight text-[#123d78]">{slide.topicTitle}</h2>
+                    <h2 className="mt-2 text-[34px] font-[900] leading-tight text-[#123d78]">{slide.slideHeading || slide.topicTitle}</h2>
                     <p className="mt-1 text-[15px] text-[#5f7898]">{parts.hook || "Review the core ideas, lock in the takeaway, and carry the behavior forward."}</p>
                   </div>
                   {slide.topicPartCount && slide.topicPartCount > 1 ? (

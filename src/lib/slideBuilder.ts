@@ -57,6 +57,8 @@ export interface Slide {
 type SlideContentChunk = {
   text: string;
   wasTrimmed: boolean;
+  /** The "# Heading" line from the script, shown as the slide heading and never read aloud. */
+  heading?: string;
 };
 
 /* Helper Functions */
@@ -220,6 +222,21 @@ export function splitTopicContentIntoSlides(text: string, durationMinutes: numbe
       .filter((segment) => segment.trim().length > 0)
       .flatMap((segment) => splitTopicContentIntoSlides(segment, durationMinutes, maxLines));
   }
+  const heading = headingOf(text);
+  const chunks = splitPlainText(text, durationMinutes, maxLines);
+  return heading ? chunks.map((chunk) => ({ ...chunk, heading })) : chunks;
+}
+
+const HEADING_LINE = /^\s*#{1,3}\s+(.+?)\s*$/;
+function headingOf(text: string): string | undefined {
+  for (const line of text.split("\n")) {
+    const match = line.match(HEADING_LINE);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+function splitPlainText(text: string, durationMinutes: number, maxLines = 10): SlideContentChunk[] {
   const lines = text
     .split("\n")
     .filter((line) => !line.match(/^#{1,3}\s/))

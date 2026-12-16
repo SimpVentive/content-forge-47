@@ -22,8 +22,9 @@ export function prepareVerbatimScript(source: string): string {
     if (IMAGE_PLACEHOLDER.test(rawLine)) continue;
     const heading = rawLine.match(SLIDE_HEADING);
     if (heading) {
+      // A "# " heading: shown as the slide heading, and left out of the narration.
       kept.push("[NEW SLIDE]");
-      if (heading[1].trim()) kept.push(heading[1].trim());
+      if (heading[1].trim()) kept.push(`# ${heading[1].trim()}`);
       continue;
     }
     const line = rawLine.replace(NARRATOR_LABEL, "");

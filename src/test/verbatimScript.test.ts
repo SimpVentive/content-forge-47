@@ -18,7 +18,7 @@ describe("prepareVerbatimScript", () => {
 
   it("turns a Slide N heading into a new-slide break and keeps its title", () => {
     expect(prepareVerbatimScript("Slide 2 · Renvion at a glance\nNarrator: Thirty years of excellence."))
-      .toBe("[NEW SLIDE]\nRenvion at a glance\nThirty years of excellence.");
+      .toBe("[NEW SLIDE]\n# Renvion at a glance\nThirty years of excellence.");
   });
 
   it("drops a line that is only the Narrator label", () => {
