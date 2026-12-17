@@ -31,6 +31,8 @@ import { describeImageFailure, requireNarrativeImages } from "@/lib/imageGenerat
 import { isCutOff } from "@/lib/replyCompleteness";
 import { containsNarratorWord, prepareVerbatimScript } from "@/lib/verbatimScript";
 import { applyDocumentPictures } from "@/lib/documentImageAssignment";
+import { checkRepagination } from "@/lib/repaginationGuardrail";
+import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
 
 type SlideLayoutParams = {
   maxLines?: number;
@@ -1113,6 +1115,15 @@ Do NOT create modules or topics based on production notes. All modules/topics mu
         setOutputData((prev) => ({ ...prev, script: writerResult }));
         addLog(`Writer: Don't change content is on. The uploaded script is used word for word (${countWords(writerResult)} words).`);
         if (containsNarratorWord(writerResult)) addLog("Writer: warning, the word 'narrator' is still in the script.");
+        // Repagination guardrail: the screens should follow the document's Slide sections.
+        try {
+          const screenTexts = splitTopicContentIntoSlides(writerResult, durationMinutes).map((chunk) => chunk.text);
+          const report = checkRepagination(inputText, screenTexts);
+          addLog(`Repagination check: ${report.screenCount} screen(s) for ${report.sectionCount} document section(s).`);
+          for (const problem of report.problems) addLog(`Repagination check: ${problem}`);
+        } catch (repErr) {
+          addLog(`Repagination check skipped: ${(repErr as Error).message}`);
+        }
       }
       if (!keepVerbatim) {
         // Teaching content is mandatory, even when a saved toggle disables the writer.
