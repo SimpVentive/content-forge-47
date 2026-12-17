@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { MIN_PICTURE_BYTES, imagesInPartOrder, relsPathFor } from "./documentImages.ts";
+import { MIN_PICTURE_BYTES, imagesInPartOrder, imagesWithSections, relsPathFor } from "./documentImages.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -98,12 +98,17 @@ async function extractDocumentImages(bytes: Uint8Array, isPptx: boolean) {
   } else {
     parts = ["word/document.xml"].filter((p) => files[p]);
   }
-  const out: { name: string; mimeType: string; dataUrl: string }[] = [];
+  const out: { name: string; mimeType: string; dataUrl: string; sectionNumber: number | null; sectionTitle: string }[] = [];
   let totalBytes = 0;
   for (const part of parts) {
     if (!files[part]) continue;
     const relsFile = files[relsPathFor(part)];
-    const refs = imagesInPartOrder(part, strFromU8(files[part]), relsFile ? strFromU8(relsFile) : "");
+    const xml = strFromU8(files[part]);
+    const relsXml = relsFile ? strFromU8(relsFile) : "";
+    // Word: each picture knows the "Slide N" section it sits under. PowerPoint: slides carry no such headings.
+    const refs = isPptx
+      ? imagesInPartOrder(part, xml, relsXml).map((r) => ({ ...r, sectionNumber: null, sectionTitle: "" }))
+      : imagesWithSections(part, xml, relsXml);
     for (const ref of refs) {
       if (out.length >= MAX_DOCUMENT_IMAGES) return out;
       const data = files[ref.path];
@@ -114,6 +119,8 @@ async function extractDocumentImages(bytes: Uint8Array, isPptx: boolean) {
         name: ref.path.split("/").pop() || ref.path,
         mimeType: ref.mimeType,
         dataUrl: `data:${ref.mimeType};base64,${bytesToBase64(data)}`,
+        sectionNumber: ref.sectionNumber,
+        sectionTitle: ref.sectionTitle,
       });
     }
   }
@@ -157,7 +164,7 @@ serve(async (req) => {
         const bytes = base64ToUint8Array(fileBase64);
         let text = "";
         // Pictures are read separately; a failure there must not stop the text.
-        let images: { name: string; mimeType: string; dataUrl: string }[] = [];
+        let images: { name: string; mimeType: string; dataUrl: string; sectionNumber: number | null; sectionTitle: string }[] = [];
         if (lowerName.endsWith(".pptx") || lowerName.endsWith(".docx")) {
           try {
             images = await extractDocumentImages(bytes, lowerName.endsWith(".pptx"));

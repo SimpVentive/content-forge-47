@@ -884,7 +884,7 @@ export function useAgentPipeline() {
     return diagrams;
   };
 
-  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
+  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
     cancelledRef.current = false;
     setIsRunning(true);
     setAgentStatuses(initialStatuses());
@@ -1623,7 +1623,11 @@ ZERO-REPETITION RULE — ABSOLUTE:
         // ── Document pictures (Don't change content) ──
         // Runs before the SVG pass and does not depend on its JSON parse, so pictures are never lost to a parse error there.
         if (keepVerbatim) {
-          const docPictures = params?.documentImages ?? [];
+          const allPictures = params?.documentImages ?? [];
+          const useDocPictures = params?.useDocumentImages !== false;
+          // Pictures with a "Slide N" section go on that section's first screen. Others keep the order placement.
+          const sectionPictures = useDocPictures ? allPictures.filter((p) => p.sectionTitle) : [];
+          const docPictures = useDocPictures ? allPictures.filter((p) => !p.sectionTitle) : [];
           let docVisual: any = {};
           try { docVisual = JSON.parse(visualResult || "{}") || {}; } catch { docVisual = {}; }
           if (!Array.isArray(docVisual.modules) || docVisual.modules.length === 0) {
@@ -1643,7 +1647,9 @@ ZERO-REPETITION RULE — ABSOLUTE:
             useDocumentImages: params?.useDocumentImages !== false,
             useAiImages: params?.useAiImages !== false,
           });
-          if (docPictures.length === 0) addLog("Visual Design Agent: The uploaded file has no pictures to place.");
+          docVisual.documentPictures = sectionPictures.map((p) => ({ name: p.name, mimeType: p.mimeType, dataUrl: p.dataUrl, sectionNumber: p.sectionNumber ?? null, sectionTitle: p.sectionTitle || "" }));
+          for (const p of sectionPictures) addLog(`Visual Design Agent: Document picture "${p.name}" → section "${p.sectionTitle}" (first screen)`);
+          if (allPictures.length === 0) addLog("Visual Design Agent: The uploaded file has no pictures to place.");
           else if (placement.placed === 0) addLog("Visual Design Agent: The document has pictures but none could be placed (no topics).");
           else addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
           // Placement is by order. Each line shows the picture and the topic it went on, so a wrong one can be spotted and replaced.

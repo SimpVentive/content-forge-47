@@ -15,6 +15,7 @@ import { InsertedVideo } from "./VideosTab";
 import { VideoTimelinePlacer } from "./VideoTimelinePlacer";
 import { FLIP_STYLES, HIGHLIGHT_PALETTES, PreviewActionBar, type FlipStyle, type HighlightPalette } from "./PreviewActionBar";
 import { AvatarNarrator } from "./AvatarNarrator";
+import { attachDocumentPictures } from "@/lib/documentPictureSlides";
 import { NarrativeFlipbook } from "./NarrativeFlipbook";
 import { VideoWithVisuals, type VisualOverlay } from "./VideoWithVisuals";
 import type { TopicNarrative } from "@/lib/visualNarrativeService";
@@ -853,7 +854,9 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
     });
   });
 
-  return { modules, slides: carryDiagramsForward(sequenceLessonSlides(slides)) };
+  // Pictures from the uploaded document go on the first screen of the section they sit under.
+  const sectionPictures = (visualData as any)?.documentPictures;
+  return { modules, slides: attachDocumentPictures(carryDiagramsForward(sequenceLessonSlides(slides)), sectionPictures) };
 }
 
 /* A user's picture: size choices and the width each one takes. */

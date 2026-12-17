@@ -102,3 +102,34 @@ describe("document picture order (backend helper)", () => {
     expect(relsPathFor("word/document.xml")).toBe("word/_rels/document.xml.rels");
   });
 });
+
+describe("pictures keep the section they sit under", () => {
+  it("assigns each picture to the Slide N heading above it", async () => {
+    const { imagesWithSections } = await import("../../supabase/functions/extract-document/documentImages");
+    const rels = `<Relationships>
+      <Relationship Id="rId1" Type="http://x/image" Target="media/a.png"/>
+      <Relationship Id="rId2" Type="http://x/image" Target="media/b.png"/>
+      <Relationship Id="rId3" Type="http://x/image" Target="media/c.png"/></Relationships>`;
+    const xml = [
+      '<w:p><w:r><w:t>Slide 1 · Welcome</w:t></w:r></w:p>',
+      '<w:p><w:r><a:blip r:embed="rId1"/></w:r></w:p>',
+      '<w:p><w:r><w:t>Slide 7 · Leadership team</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>Lady: Leadership Team.</w:t></w:r></w:p>',
+      '<w:p><w:r><a:blip r:embed="rId2"/></w:r></w:p>',
+      '<w:p><w:r><a:blip r:embed="rId3"/></w:r></w:p>',
+    ].join("");
+    const pics = imagesWithSections("word/document.xml", xml, rels);
+    expect(pics.map((p) => [p.path, p.sectionNumber, p.sectionTitle])).toEqual([
+      ["word/media/a.png", 1, "Welcome"],
+      ["word/media/b.png", 7, "Leadership team"],
+      ["word/media/c.png", 7, "Leadership team"],
+    ]);
+  });
+
+  it("gives pictures before any Slide heading no section", async () => {
+    const { imagesWithSections } = await import("../../supabase/functions/extract-document/documentImages");
+    const rels = `<Relationships><Relationship Id="rId1" Type="http://x/image" Target="media/a.png"/></Relationships>`;
+    const pics = imagesWithSections("word/document.xml", '<w:p><a:blip r:embed="rId1"/></w:p>', rels);
+    expect(pics[0].sectionNumber).toBeNull();
+  });
+});

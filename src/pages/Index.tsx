@@ -67,7 +67,7 @@ const Index = () => {
   const { videoSettings, learningMode, setLearningMode } = useContentForge();
   const [courseTitle, setCourseTitle] = useState(SAMPLE_TITLE);
   const [inputText, setInputText] = useState(SAMPLE_NOTES);
-  const [documentImages, setDocumentImages] = useState<{ name: string; mimeType: string; dataUrl: string }[]>([]);
+  const [documentImages, setDocumentImages] = useState<{ name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string }[]>([]);
   const [agentToggles, setAgentToggles] = useState<Record<string, boolean>>(() => {
     const base = Object.fromEntries(AGENTS.map((a) => [a.id, true]));
     if (learningType === "video") {
