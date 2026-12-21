@@ -1811,10 +1811,11 @@ ZERO-REPETITION RULE — ABSOLUTE:
         setStatus("animation", "running");
         addLog("Animation Agent: Writing interaction notes...");
         const modeInstructions = getAgentModeInstructions("animation", learningMode);
+        try {
         animResult = await runAgentWithLanguage(
           `${languageDirective}You are an Animation Agent for eLearning. Given a course architecture, script, and visual design plan, write animation and interaction notes for each module. For each topic or section specify: (1) animation type (entrance, transition, emphasis), (2) timing in seconds, (3) interaction type (click, hover, drag, quiz trigger, scenario decision, reveal), (4) branching or feedback logic, and (5) the learner action the interaction is reinforcing. Keep it practical for tools like Articulate Storyline or Adobe Captivate. \n\n[LEARNING MODE: ${learningMode}]\n${modeInstructions}\n\nReturn as a structured list grouped by module.`,
           `Course Architecture:\n${archResult}\n\nScript:\n${writerResult}\n\nVisual Design Plan:\n${visualResult}`,
-          addLog, "Animation Agent"
+          addLog, "Animation Agent", 180000
         );
         setStatus("animation", "complete");
         setRawOutputs((prev) => ({ ...prev, animation: animResult }));
@@ -1823,6 +1824,12 @@ ZERO-REPETITION RULE — ABSOLUTE:
           script: prev.script + `\n\n---\n\n## Animation & Interaction Notes\n\n${animResult}`,
         }));
         addLog("Animation Agent: Complete.");
+        } catch (animErr) {
+          // Animation notes are optional: a failure is logged and the run continues to Final Assembly.
+          animResult = "";
+          setStatus("animation", "idle");
+          addLog(`Animation Agent: Skipped (${(animErr as Error).message}). The course continues without animation notes.`);
+        }
       } else {
         setStatus("animation", "idle");
       }
