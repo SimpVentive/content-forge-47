@@ -628,6 +628,59 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
 
   const lessonBodies = resolveLessonContent(writerText, modules);
 
+  // Document mode ("use uploaded document without change"): screens follow the document's own "Slide N" sections.
+  // Each section gets its screens, then its share of the assessment questions. Summary at the end.
+  if ((visualData as any)?.verbatimScript === true && writerText.trim()) {
+    const docChunks = splitTopicContentIntoSlides(writerText, durationMinutes, maxLines);
+    const groups: { heading: string; chunks: typeof docChunks }[] = [];
+    for (const chunk of docChunks) {
+      const current = groups[groups.length - 1];
+      if (!current || (chunk.heading !== undefined && chunk.heading !== current.heading)) {
+        groups.push({ heading: chunk.heading || "", chunks: [chunk] });
+      } else {
+        current.chunks.push(chunk);
+      }
+    }
+    const firstModule = modules[0];
+    const moduleIndex = 0;
+    const moduleTitle = firstModule?.title || "";
+    if (modules.length > 0) slides.push({ type: "title", moduleIndex, moduleTitle });
+    const sectionCount = Math.max(1, groups.length);
+    const totalQuestions = Math.min(mcqs.length, questionsPerModule.reduce((sum: number, n: number) => sum + n, 0));
+    let nextQuestion = 0;
+    groups.forEach((group, gi) => {
+      group.chunks.forEach((chunk, ci) => {
+        slides.push({
+          type: "content",
+          moduleIndex,
+          moduleTitle,
+          topicIndex: gi,
+          topicTitle: group.heading,
+          topicPartIndex: ci,
+          topicPartCount: group.chunks.length,
+          content: chunk.text,
+          wasTrimmedForLayout: chunk.wasTrimmed,
+          slideHeading: chunk.heading || (group.heading || undefined),
+        } as Slide);
+      });
+      // This section's share of the questions: an even split, with the first sections taking any remainder.
+      const share = Math.floor(totalQuestions / sectionCount) + (gi < totalQuestions % sectionCount ? 1 : 0);
+      for (let k = 0; k < share && nextQuestion < mcqs.length; k++, nextQuestion++) {
+        const authoredQuestion = mcqs[nextQuestion];
+        if (!authoredQuestion) continue;
+        const mcq = assessmentKindOf(authoredQuestion) === "mcq" ? normalizeAssessmentAnswer(authoredQuestion) : authoredQuestion;
+        const shuffled = Array.isArray(mcq.options) && mcq.options.length > 1
+          ? { ...mcq, options: shuffleQuestionOptions(mcq.options, `${nextQuestion}|${mcq.question || ""}`) }
+          : mcq;
+        const isScenario = shuffled.situation || shuffled.scenario || shuffled.context;
+        slides.push({ type: "assessment", moduleIndex, moduleTitle, question: shuffled, contentTemplate: isScenario ? "scenario" : undefined });
+      }
+    });
+    slides.push({ type: "summary", moduleIndex, moduleTitle, takeaways: groups.slice(0, 3).map((g) => g.heading).filter(Boolean) });
+    const documentPictures = (visualData as any)?.documentPictures;
+    return { modules, slides: attachDocumentPictures(carryDiagramsForward(sequenceLessonSlides(slides)), documentPictures) };
+  }
+
   let topicCounter = 0;
 
   modules.forEach((mod, mi) => {

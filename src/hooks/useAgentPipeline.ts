@@ -1647,6 +1647,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
             useDocumentImages: params?.useDocumentImages !== false,
             useAiImages: params?.useAiImages !== false,
           });
+          docVisual.verbatimScript = true; // the preview builds its screens from the document's sections
           docVisual.documentPictures = sectionPictures.map((p) => ({ name: p.name, mimeType: p.mimeType, dataUrl: p.dataUrl, sectionNumber: p.sectionNumber ?? null, sectionTitle: p.sectionTitle || "" }));
           for (const p of sectionPictures) addLog(`Visual Design Agent: Document picture "${p.name}" → section "${p.sectionTitle}" (first screen)`);
           if (allPictures.length === 0) addLog("Visual Design Agent: The uploaded file has no pictures to place.");
