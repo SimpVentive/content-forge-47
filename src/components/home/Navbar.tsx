@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, LayoutDashboard, ShieldCheck, Plus } from "lucide-react";
+import { Menu, X, LogOut, LayoutDashboard, ShieldCheck, Plus, FileCode2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { BrandLogo } from "./BrandLogo";
+import { canEditScormPackages, fetchTeamRole } from "@/lib/scormEditAccess";
 
 const LINKS: { to: string; label: string; matchPath?: string }[] = [
   { to: "/", label: "Home", matchPath: "/" },
@@ -16,6 +17,15 @@ export const Navbar = () => {
   const { user, profile, isAdmin, isAuthenticated, signOut } = useAuth();
   const [openMobile, setOpenMobile] = useState(false);
   const [openMenu, setOpenMenu] = useState(false);
+  const [teamRole, setTeamRole] = useState<string | null>(null);
+  const canEditScorm = canEditScormPackages(profile?.role, teamRole);
+
+  useEffect(() => {
+    if (!user?.id) { setTeamRole(null); return; }
+    let cancelled = false;
+    fetchTeamRole(user.id).then((role) => { if (!cancelled) setTeamRole(role); }).catch(() => { if (!cancelled) setTeamRole(null); });
+    return () => { cancelled = true; };
+  }, [user?.id]);
 
   const handleSignOut = async () => {
     await signOut();
@@ -89,6 +99,16 @@ export const Navbar = () => {
                   >
                     <Plus className="h-4 w-4" /> New Course
                   </Link>
+                  {canEditScorm && (
+                    <Link
+                      to="/scorm-editor"
+                      onClick={() => setOpenMenu(false)}
+                      className="flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                      data-testid="nav-edit-scorm"
+                    >
+                      <FileCode2 className="h-4 w-4" /> Edit SCORM
+                    </Link>
+                  )}
                   {isAdmin && (
                     <Link
                       to="/admin"
@@ -172,7 +192,17 @@ export const Navbar = () => {
                 >
                   New Course
                 </Link>
-                {isAdmin && (
+                {canEditScorm && (
+                    <Link
+                      to="/scorm-editor"
+                      onClick={() => setOpenMenu(false)}
+                      className="flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                      data-testid="nav-edit-scorm"
+                    >
+                      <FileCode2 className="h-4 w-4" /> Edit SCORM
+                    </Link>
+                  )}
+                  {isAdmin && (
                   <Link
                     to="/admin"
                     onClick={() => setOpenMobile(false)}

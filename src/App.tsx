@@ -56,6 +56,7 @@ const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const TypeSelector = lazy(() => import("./components/TypeSelector"));
 const VideoPreviewPage = lazy(() => import("./pages/VideoPreviewPage"));
 const TrainerSetupPage = lazy(() => import("./pages/TrainerSetupPage"));
+const ScormEditor = lazy(() => import("./pages/ScormEditor"));
 const AdminShell = lazy(() => import("./components/admin/AdminShell"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
 const AdminUsers = lazy(() => import("./pages/admin/Users"));
@@ -94,6 +95,7 @@ const App = () => (
                 <Route path="/new-course" element={<ProtectedRoute><TypeSelector /></ProtectedRoute>} />
                 <Route path="/preview/videos" element={<ProtectedRoute><VideoPreviewPage /></ProtectedRoute>} />
                 <Route path="/trainers" element={<ProtectedRoute><TrainerSetupPage /></ProtectedRoute>} />
+                <Route path="/scorm-editor" element={<ProtectedRoute><ScormEditor /></ProtectedRoute>} />
                 <Route path="/studio" element={<ProtectedRoute><Index /></ProtectedRoute>} />
                 <Route path="/forge" element={<ProtectedRoute><Index /></ProtectedRoute>} />
                 <Route path="/admin" element={<AdminRoute><AdminShell /></AdminRoute>}>

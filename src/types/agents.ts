@@ -15,6 +15,8 @@ export interface OutputData {
 }
 
 export interface RawAgentOutputs {
+  /** Screens edited by hand in the SCORM editor. When present, they replace the screens built from the other outputs. */
+  slidesOverride?: unknown[];
   research?: string;
   architect: string;
   writer: string;

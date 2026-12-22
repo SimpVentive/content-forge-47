@@ -583,7 +583,14 @@ export function buildSlideNarration(slide: { type: string; content?: string; que
     .slice(0, 2500);
 }
 
-export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: InsertedVideo[] = [], courseDuration?: string, maxLines = 10, assessmentIntensity: AssessmentIntensity = "standard"): { modules: Module[]; slides: Slide[] } {
+// Screens edited by hand (SCORM editor) replace the built screens; the modules stay as built.
+export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: InsertedVideo[] = [], courseDuration?: string, maxLines = 10, assessmentIntensity: AssessmentIntensity = "standard" as AssessmentIntensity) {
+  const built = buildSlidesFromOutputs(rawOutputs, insertedVideos, courseDuration, maxLines, assessmentIntensity);
+  const override = rawOutputs?.slidesOverride;
+  return Array.isArray(override) ? { ...built, slides: override as Slide[] } : built;
+}
+
+function buildSlidesFromOutputs(rawOutputs: RawAgentOutputs, insertedVideos: InsertedVideo[] = [], courseDuration?: string, maxLines = 10, assessmentIntensity: AssessmentIntensity = "standard"): { modules: Module[]; slides: Slide[] } {
   const archData = tryParseJSON(rawOutputs.architect);
   const writerText = typeof rawOutputs.writer === "string" ? rawOutputs.writer : rawOutputs.writer ? JSON.stringify(rawOutputs.writer) : "";
   const assessData = tryParseJSON(rawOutputs.assessment);
