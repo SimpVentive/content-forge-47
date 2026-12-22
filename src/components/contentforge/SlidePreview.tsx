@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Volume2, X, Youtube } from "lucid
 import { isPlaceholderToken, safeLearnerText, stripNarratorMarkdown } from "@/lib/textCleaningUtility";
 import { AVATAR_TRAINERS, getTrainerMedia, getAvatarEnv } from "@/lib/avatarTrainers";
 import type { InsertedVideo } from "./VideosTab";
+import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
 
 interface SlidePreviewProps {
   archRaw: string;
@@ -189,10 +190,42 @@ function youtubeEmbedUrl(video: InsertedVideo): string {
   return `https://www.youtube.com/embed/${encodeURIComponent(video.videoId)}?rel=0&modestbranding=1${start ? `&start=${start}` : ""}${end ? `&end=${end}` : ""}`;
 }
 
-function buildSlides(archRaw: string, visualRaw: string, writerRaw: string | undefined, courseTitle: string, insertedVideos: InsertedVideo[] = []): SlideData[] {
+export function buildSlides(archRaw: string, visualRaw: string, writerRaw: string | undefined, courseTitle: string, insertedVideos: InsertedVideo[] = []): SlideData[] {
   const arch = tryParseJSON(archRaw);
   const visual = tryParseJSON(visualRaw);
   const slides: SlideData[] = [];
+  // Document mode ("use uploaded document without change"): one group of screens per "Slide N" section, in order.
+  if (visual?.verbatimScript === true && writerRaw?.trim()) {
+    const chunks = splitTopicContentIntoSlides(writerRaw, 10, 10);
+    const groups: { heading: string; chunks: typeof chunks }[] = [];
+    for (const chunk of chunks) {
+      const current = groups[groups.length - 1];
+      if (!current || (chunk.heading !== undefined && chunk.heading !== current.heading)) {
+        groups.push({ heading: chunk.heading || "", chunks: [chunk] });
+      } else {
+        current.chunks.push(chunk);
+      }
+    }
+    const pictures: { sectionTitle?: string; dataUrl?: string }[] = Array.isArray(visual.documentPictures) ? visual.documentPictures : [];
+    const keyOf = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const moduleTitle = courseTitle;
+    slides.push({ type: "title", moduleNum: 1, moduleTitle, courseTitle });
+    groups.forEach((group) => {
+      const picture = pictures.find((p) => keyOf(p.sectionTitle || "") === keyOf(group.heading));
+      group.chunks.forEach((chunk, ci) => {
+        slides.push({
+          type: "content",
+          moduleNum: 1,
+          moduleTitle,
+          courseTitle,
+          topicTitle: group.heading || undefined,
+          body: chunk.text,
+          imageDataUrl: ci === 0 ? picture?.dataUrl : undefined,
+        });
+      });
+    });
+    return slides;
+  }
   let modules: any[] = [];
   if (arch?.modules) modules = arch.modules;
   else if (arch?.course_structure?.modules) modules = arch.course_structure.modules;
