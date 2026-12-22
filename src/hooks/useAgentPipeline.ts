@@ -29,7 +29,8 @@ import { enhanceScriptGenerationPrompt, enhanceAssessmentGenerationPrompt, type 
 import { checkAndPrepareAsset, recordAssetUsage, type SelectedAsset } from "@/lib/pipelineAssetIntegration";
 import { describeImageFailure, requireNarrativeImages } from "@/lib/imageGenerationFailure";
 import { isCutOff } from "@/lib/replyCompleteness";
-import { containsNarratorWord, prepareVerbatimScript } from "@/lib/verbatimScript";
+import { containsNarratorWord, documentPaginationOf, prepareVerbatimScript } from "@/lib/verbatimScript";
+import { DOCUMENT_QUIZ_PLACEMENT, isDocumentModeCourse, parseDocumentScreens } from "@/lib/documentScreens";
 import { applyDocumentPictures, stripImageData } from "@/lib/documentImageAssignment";
 import { checkRepagination } from "@/lib/repaginationGuardrail";
 import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
@@ -884,7 +885,7 @@ export function useAgentPipeline() {
     return diagrams;
   };
 
-  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
+  const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string; line?: number; position?: "before" | "in" }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
     cancelledRef.current = false;
     setIsRunning(true);
     setAgentStatuses(initialStatuses());
@@ -1111,20 +1112,34 @@ Do NOT create modules or topics based on production notes. All modules/topics mu
       // Don't change content: the uploaded script is used word for word. Production labels are removed; the Writer, Quality and Voice rewrites are skipped.
       const keepVerbatim = Boolean(params?.keepContent) && inputText.trim().length > 0;
       if (keepVerbatim) {
-        writerResult = prepareVerbatimScript(inputText);
+        // Pictures the document reader anchored to a line of the text keep that exact place in the script.
+        const anchoredPictures = params?.useDocumentImages !== false ? (params?.documentImages ?? []).filter((p) => typeof p.line === "number") : [];
+        writerResult = prepareVerbatimScript(inputText, anchoredPictures);
         setStatus("writer", "complete");
         setRawOutputs((prev) => ({ ...prev, writer: writerResult, diagrams: "{}" }));
         setOutputData((prev) => ({ ...prev, script: writerResult }));
         addLog(`Writer: Don't change content is on. The uploaded script is used word for word (${countWords(writerResult)} words).`);
         if (containsNarratorWord(writerResult)) addLog("Writer: warning, the word 'narrator' is still in the script.");
-        // Repagination guardrail: the screens should follow the document's Slide sections.
+        // Pagination check: the screens follow the document's own sections.
         try {
-          const screenTexts = splitTopicContentIntoSlides(writerResult, durationMinutes).map((chunk) => chunk.text);
-          const report = checkRepagination(inputText, screenTexts);
-          addLog(`Repagination check: ${report.screenCount} screen(s) for ${report.sectionCount} document section(s).`);
-          for (const problem of report.problems) addLog(`Repagination check: ${problem}`);
+          const pagination = documentPaginationOf(inputText);
+          const screens = parseDocumentScreens(writerResult, pagination === "slides" ? {} : {
+            paginate: (text) => splitTopicContentIntoSlides(text, durationMinutes).map((chunk) => chunk.text),
+          });
+          if (pagination === "slides") {
+            const report = checkRepagination(inputText, screens.map((screen) => screen.paragraphs.join(" ")));
+            addLog(`Pagination check: ${report.screenCount} screen(s) for ${report.sectionCount} document section(s).`);
+            for (const problem of report.problems) addLog(`Pagination check: ${problem}`);
+          } else {
+            addLog(`Pagination check: the document has no "Slide N" headings, so it is split into ${screens.length} screen(s) by length.`);
+          }
+          for (const screen of screens) {
+            if (screen.pictureIndex === null) continue;
+            const picture = anchoredPictures[screen.pictureIndex];
+            if (picture) addLog(`Document picture "${picture.name}" → screen "${screen.heading || screen.paragraphs[0]?.slice(0, 50) || "untitled"}"${screen.partCount > 1 ? ` (part ${screen.partIndex + 1})` : ""}`);
+          }
         } catch (repErr) {
-          addLog(`Repagination check skipped: ${(repErr as Error).message}`);
+          addLog(`Pagination check skipped: ${(repErr as Error).message}`);
         }
       }
       if (!keepVerbatim) {
@@ -1627,9 +1642,9 @@ ZERO-REPETITION RULE — ABSOLUTE:
         if (keepVerbatim) {
           const allPictures = params?.documentImages ?? [];
           const useDocPictures = params?.useDocumentImages !== false;
-          // Pictures with a "Slide N" section go on that section's first screen. Others keep the order placement.
-          const sectionPictures = useDocPictures ? allPictures.filter((p) => p.sectionTitle) : [];
-          const docPictures = useDocPictures ? allPictures.filter((p) => !p.sectionTitle) : [];
+          // Pictures anchored in the text are already in the script, at their place. Others keep the order placement.
+          const sectionPictures = useDocPictures ? allPictures.filter((p) => typeof p.line === "number") : [];
+          const docPictures = useDocPictures ? allPictures.filter((p) => typeof p.line !== "number") : [];
           let docVisual: any = {};
           try { docVisual = JSON.parse(visualResult || "{}") || {}; } catch { docVisual = {}; }
           if (!Array.isArray(docVisual.modules) || docVisual.modules.length === 0) {
@@ -1650,9 +1665,11 @@ ZERO-REPETITION RULE — ABSOLUTE:
             useAiImages: params?.useAiImages !== false,
           });
           docVisual.verbatimScript = true; // the preview builds its screens from the document's sections
+          docVisual.documentPagination = documentPaginationOf(inputText);
           docVisual.documentPictures = sectionPictures.map((p) => ({ name: p.name, mimeType: p.mimeType, dataUrl: p.dataUrl, sectionNumber: p.sectionNumber ?? null, sectionTitle: p.sectionTitle || "" }));
-          for (const p of sectionPictures) addLog(`Visual Design Agent: Document picture "${p.name}" → section "${p.sectionTitle}" (first screen)`);
+          if (sectionPictures.length > 0) addLog(`Visual Design Agent: ${sectionPictures.length} picture(s) from the document are on the screens where they sit in the document.`);
           if (allPictures.length === 0) addLog("Visual Design Agent: The uploaded file has no pictures to place.");
+          else if (docPictures.length === 0) { /* every picture has its place in the text */ }
           else if (placement.placed === 0) addLog("Visual Design Agent: The document has pictures but none could be placed (no topics).");
           else addLog(`Visual Design Agent: Placed ${placement.placed} picture(s) from the document in order.${placement.unused ? ` ${placement.unused} picture(s) had no topic to go on.` : ""}`);
           // Placement is by order. Each line shows the picture and the topic it went on, so a wrong one can be spotted and replaced.
@@ -1807,6 +1824,17 @@ ZERO-REPETITION RULE — ABSOLUTE:
         }
       } else {
         setStatus("visual", "idle");
+        // Don't change content does not depend on the Visual Design step: the screens still follow the document.
+        if (keepVerbatim) {
+          const anchored = params?.useDocumentImages !== false ? (params?.documentImages ?? []).filter((p) => typeof p.line === "number") : [];
+          visualWithImages = JSON.stringify({
+            verbatimScript: true,
+            documentPagination: documentPaginationOf(inputText),
+            documentPictures: anchored.map((p) => ({ name: p.name, mimeType: p.mimeType, dataUrl: p.dataUrl, sectionNumber: p.sectionNumber ?? null, sectionTitle: p.sectionTitle || "" })),
+          });
+          visualResult = stripImageData(visualWithImages);
+          setRawOutputs((prev) => ({ ...prev, visual: visualWithImages }));
+        }
       }
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
@@ -1939,7 +1967,11 @@ ZERO-REPETITION RULE — ABSOLUTE:
         if (!writerResult.trim()) throw lessonErr;
         addLog(`Lesson check: warning — ${(lessonErr as Error).message}`);
       }
-      if (toggles["assessment"] !== false) {
+      // Preserve all document slides; the shared placement rule puts enabled quizzes after them.
+      const skipDocumentQuiz = keepVerbatim && DOCUMENT_QUIZ_PLACEMENT === "none";
+      if (skipDocumentQuiz) addLog("Assessment Agent: Skipped. The uploaded document is used unchanged, so no quiz screens are added.");
+      if (toggles["assessment"] !== false && !skipDocumentQuiz) {
+        if (keepVerbatim && DOCUMENT_QUIZ_PLACEMENT === "end") addLog("Assessment Agent: Quiz questions will appear together after all uploaded document slides.");
         setStatus("assessment", "running");
         const parsedArch = tryParseJson(archResult) || {};
         const archModules = Array.isArray(parsedArch?.modules)
@@ -2468,8 +2500,12 @@ ${modeInstructions}`;
 
       // Apply revised outputs — the script is only replaced when the QA rewrite is complete.
       const revisedScript = qaResult.revisedOutputs?.writer || qaResult.revisedOutputs?.script;
-      const scriptGate = revisedScript ? acceptScriptRewrite(rawOutputs.writer || "", revisedScript) : { accepted: false as const };
-      if (revisedScript && !scriptGate.accepted) {
+      // An unchanged document stays unchanged: a QA rewrite would alter its wording and its pages.
+      const documentMode = isDocumentModeCourse(rawOutputs.visual);
+      const scriptGate = revisedScript && !documentMode ? acceptScriptRewrite(rawOutputs.writer || "", revisedScript) : { accepted: false as const };
+      if (revisedScript && documentMode) {
+        addLog("Final QA Agent: The uploaded document is used unchanged, so the script rewrite was not applied.");
+      } else if (revisedScript && !scriptGate.accepted) {
         addLog(`Final QA Agent: Script rewrite was ${scriptGate.reason}; keeping the full script.`);
       }
       const acceptedScript = scriptGate.accepted ? (revisedScript as string) : undefined;

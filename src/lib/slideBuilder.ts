@@ -154,6 +154,8 @@ export function isAnswerKeyLine(line: string): boolean {
  * bracket is often missing), are not learner content. Removes them; returns "" when nothing else is left.
  */
 export function stripWriterMarkers(line: string): string {
+  // Document structure markers ("[PICTURE 3]", "[CHAPTER] Leadership") are never learner content.
+  if (/^\s*\[PICTURE \d+\]\s*$/.test(line) || /^\s*\[CHAPTER\]/.test(line)) return "";
   const cleaned = line.replace(/\[\s*interaction\s*point\b[^\]\n]*\]?/gi, " ").replace(/\s{2,}/g, " ").trim();
   return /^[\s.,;:]*$/.test(cleaned) ? "" : cleaned;
 }

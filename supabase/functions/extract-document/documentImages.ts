@@ -7,7 +7,7 @@ export interface DocumentImageRef {
   mimeType: string;
 }
 
-const IMAGE_MIME: Record<string, string> = {
+export const IMAGE_MIME: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",

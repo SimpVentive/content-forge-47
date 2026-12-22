@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Volume2, X, Youtube } from "lucid
 import { isPlaceholderToken, safeLearnerText, stripNarratorMarkdown } from "@/lib/textCleaningUtility";
 import { AVATAR_TRAINERS, getTrainerMedia, getAvatarEnv } from "@/lib/avatarTrainers";
 import type { InsertedVideo } from "./VideosTab";
+import { verbatimParagraphs } from "@/lib/documentScreens";
 import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
 
 interface SlidePreviewProps {
@@ -14,6 +15,21 @@ interface SlidePreviewProps {
   companyLogo?: string | null;
   insertedVideos?: InsertedVideo[];
   avatarTrainerId?: string;
+  /**
+   * "Use uploaded document without change": the learner preview's own screens.
+   * When given, the slides shown here are exactly those, so the count and wording match the document.
+   */
+  documentSlides?: DocumentSlideInput[];
+}
+
+export interface DocumentSlideInput {
+  type: string;
+  moduleTitle?: string;
+  slideHeading?: string;
+  chapter?: string;
+  content?: string;
+  verbatim?: boolean;
+  visualImageDataUrl?: string;
 }
 
 function tryParseJSON(raw: string | undefined | null): any | null {
@@ -37,7 +53,49 @@ interface SlideData {
   imageDataUrl?: string;
   visualAltText?: string;
   video?: InsertedVideo;
+  /** Set for a screen of an unchanged document: its paragraphs as written. */
+  paragraphs?: string[];
+  chapter?: string;
 }
+
+function documentSlideData(documentSlides: DocumentSlideInput[], courseTitle: string): SlideData[] {
+  return documentSlides
+    .filter((s) => s.type === "title" || (s.type === "content" && s.verbatim))
+    .map((s) => s.type === "title"
+      ? { type: "title" as const, moduleNum: 1, moduleTitle: s.moduleTitle || courseTitle, courseTitle }
+      : {
+          type: "content" as const,
+          moduleNum: 1,
+          moduleTitle: s.moduleTitle || courseTitle,
+          courseTitle,
+          topicTitle: s.slideHeading || "",
+          chapter: s.chapter,
+          paragraphs: verbatimParagraphs(s.content || ""),
+          imageDataUrl: s.visualImageDataUrl,
+        });
+}
+
+const DocumentSlide: React.FC<{ slide: SlideData }> = ({ slide }) => (
+  <div className="w-full rounded-2xl bg-card border border-border overflow-hidden flex flex-col" style={{ height: 400 }}>
+    <div className="h-2 w-full bg-primary" />
+    <div className="flex min-h-0 flex-1 gap-5 p-6">
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        {slide.chapter && <p className="text-[11px] font-[900] uppercase tracking-[0.16em] text-muted-foreground">{slide.chapter}</p>}
+        {slide.topicTitle && <h3 className="mt-1 text-[22px] font-[900] leading-tight text-primary">{slide.topicTitle}</h3>}
+        <div className="mt-3 space-y-2">
+          {(slide.paragraphs || []).map((paragraph, i) => (
+            <p key={i} className="text-[13px] leading-relaxed text-foreground/85">{paragraph}</p>
+          ))}
+        </div>
+      </div>
+      {slide.imageDataUrl && (
+        <div className="w-[42%] shrink-0 overflow-hidden rounded-xl border border-border bg-secondary">
+          <img src={slide.imageDataUrl} alt={slide.topicTitle || "Picture from the document"} className="h-full w-full object-contain" />
+        </div>
+      )}
+    </div>
+  </div>
+);
 
 type WriterSection = { heading: string; body: string };
 
@@ -382,8 +440,8 @@ const VideoSlide: React.FC<{ slide: SlideData }> = ({ slide }) => {
   );
 };
 
-export const SlidePreview: React.FC<SlidePreviewProps> = ({ archRaw, visualRaw, writerRaw, voiceRaw, courseTitle, companyLogo, insertedVideos = [], avatarTrainerId }) => {
-  const slides = buildSlides(archRaw, visualRaw, writerRaw, courseTitle, insertedVideos);
+export const SlidePreview: React.FC<SlidePreviewProps> = ({ archRaw, visualRaw, writerRaw, voiceRaw, courseTitle, companyLogo, insertedVideos = [], avatarTrainerId, documentSlides }) => {
+  const slides = documentSlides ? documentSlideData(documentSlides, courseTitle) : buildSlides(archRaw, visualRaw, writerRaw, courseTitle, insertedVideos);
   const [currentSlide, setCurrentSlide] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const hasVoice = !!voiceRaw;
@@ -401,7 +459,7 @@ export const SlidePreview: React.FC<SlidePreviewProps> = ({ archRaw, visualRaw, 
   const renderSlide = (s: SlideData) => (
     <div>
       {companyLogo && <div className="border-b border-border bg-card px-4 py-2"><img src={companyLogo} alt="Client logo" className="h-10 w-28 object-contain" /></div>}
-      {s.type === "title" ? <TitleSlide slide={s} /> : s.type === "video" ? <VideoSlide slide={s} /> : <ContentSlide slide={s} avatarTrainerId={avatarTrainerId} hasVoice={hasVoice} />}
+      {s.type === "title" ? <TitleSlide slide={s} /> : s.type === "video" ? <VideoSlide slide={s} /> : s.paragraphs ? <DocumentSlide slide={s} /> : <ContentSlide slide={s} avatarTrainerId={avatarTrainerId} hasVoice={hasVoice} />}
     </div>
   );
   return (

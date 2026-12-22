@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { MIN_PICTURE_BYTES, imagesInPartOrder, imagesWithSections, relsPathFor } from "./documentImages.ts";
+import { MIN_PICTURE_BYTES, imagesInPartOrder, relsPathFor } from "./documentImages.ts";
+import { docxContent } from "./documentText.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -70,10 +71,6 @@ async function extractPptx(bytes: Uint8Array): Promise<string> {
   );
 }
 
-async function extractDocx(bytes: Uint8Array): Promise<string> {
-  return extractFromZipXml(bytes, (p) => p === "word/document.xml");
-}
-
 // Pictures in a .docx or .pptx, in the order they appear. Each is returned as a data URL.
 const MAX_DOCUMENT_IMAGES = 30;
 const MAX_DOCUMENT_IMAGE_BYTES = 12 * 1024 * 1024; // total, before base64
@@ -87,28 +84,29 @@ function bytesToBase64(data: Uint8Array): string {
   return btoa(bin);
 }
 
-async function extractDocumentImages(bytes: Uint8Array, isPptx: boolean) {
+interface ExtractedImage {
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  sectionNumber: number | null;
+  sectionTitle: string;
+  /** Word only: the line of the returned text the picture is anchored to. */
+  line?: number;
+  position?: "before" | "in";
+}
+
+// PowerPoint: pictures in slide order. Slides carry no "Slide N" headings in their text.
+async function extractPptxImages(bytes: Uint8Array): Promise<ExtractedImage[]> {
   const { unzipSync, strFromU8 } = await import("https://esm.sh/fflate@0.8.2");
   const files = unzipSync(bytes);
-  let parts: string[];
-  if (isPptx) {
-    parts = Object.keys(files)
-      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
-      .sort((a, b) => parseInt(a.match(/slide(\d+)\.xml/)![1], 10) - parseInt(b.match(/slide(\d+)\.xml/)![1], 10));
-  } else {
-    parts = ["word/document.xml"].filter((p) => files[p]);
-  }
-  const out: { name: string; mimeType: string; dataUrl: string; sectionNumber: number | null; sectionTitle: string }[] = [];
+  const parts = Object.keys(files)
+    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/.test(p))
+    .sort((a, b) => parseInt(a.match(/slide(\d+)\.xml/)![1], 10) - parseInt(b.match(/slide(\d+)\.xml/)![1], 10));
+  const out: ExtractedImage[] = [];
   let totalBytes = 0;
   for (const part of parts) {
-    if (!files[part]) continue;
     const relsFile = files[relsPathFor(part)];
-    const xml = strFromU8(files[part]);
-    const relsXml = relsFile ? strFromU8(relsFile) : "";
-    // Word: each picture knows the "Slide N" section it sits under. PowerPoint: slides carry no such headings.
-    const refs = isPptx
-      ? imagesInPartOrder(part, xml, relsXml).map((r) => ({ ...r, sectionNumber: null, sectionTitle: "" }))
-      : imagesWithSections(part, xml, relsXml);
+    const refs = imagesInPartOrder(part, strFromU8(files[part]), relsFile ? strFromU8(relsFile) : "");
     for (const ref of refs) {
       if (out.length >= MAX_DOCUMENT_IMAGES) return out;
       const data = files[ref.path];
@@ -119,12 +117,41 @@ async function extractDocumentImages(bytes: Uint8Array, isPptx: boolean) {
         name: ref.path.split("/").pop() || ref.path,
         mimeType: ref.mimeType,
         dataUrl: `data:${ref.mimeType};base64,${bytesToBase64(data)}`,
-        sectionNumber: ref.sectionNumber,
-        sectionTitle: ref.sectionTitle,
+        sectionNumber: null,
+        sectionTitle: "",
       });
     }
   }
   return out;
+}
+
+// Word: the text exactly as written, and every picture with the line of that text it sits at.
+async function extractDocx(bytes: Uint8Array): Promise<{ text: string; images: ExtractedImage[] }> {
+  const { unzipSync, strFromU8 } = await import("https://esm.sh/fflate@0.8.2");
+  const files = unzipSync(bytes);
+  const part = "word/document.xml";
+  if (!files[part]) return { text: "", images: [] };
+  const relsFile = files[relsPathFor(part)];
+  const content = docxContent(strFromU8(files[part]), relsFile ? strFromU8(relsFile) : "", part);
+  const images: ExtractedImage[] = [];
+  let totalBytes = 0;
+  for (const ref of content.pictures) {
+    if (images.length >= MAX_DOCUMENT_IMAGES) break;
+    const data = files[ref.path];
+    if (!data || data.length < MIN_PICTURE_BYTES) continue;
+    if (totalBytes + data.length > MAX_DOCUMENT_IMAGE_BYTES) break;
+    totalBytes += data.length;
+    images.push({
+      name: ref.path.split("/").pop() || ref.path,
+      mimeType: ref.mimeType,
+      dataUrl: `data:${ref.mimeType};base64,${bytesToBase64(data)}`,
+      sectionNumber: ref.sectionNumber,
+      sectionTitle: ref.sectionTitle,
+      line: ref.line,
+      position: ref.position,
+    });
+  }
+  return { text: content.text, images };
 }
 
 async function extractXlsx(bytes: Uint8Array): Promise<string> {
@@ -163,18 +190,22 @@ serve(async (req) => {
       try {
         const bytes = base64ToUint8Array(fileBase64);
         let text = "";
-        // Pictures are read separately; a failure there must not stop the text.
-        let images: { name: string; mimeType: string; dataUrl: string; sectionNumber: number | null; sectionTitle: string }[] = [];
-        if (lowerName.endsWith(".pptx") || lowerName.endsWith(".docx")) {
+        let images: ExtractedImage[] = [];
+        if (lowerName.endsWith(".docx")) {
+          const docx = await extractDocx(bytes);
+          text = docx.text;
+          images = docx.images;
+        } else if (lowerName.endsWith(".pptx")) {
+          // Pictures are read separately; a failure there must not stop the text.
           try {
-            images = await extractDocumentImages(bytes, lowerName.endsWith(".pptx"));
+            images = await extractPptxImages(bytes);
           } catch (imgErr) {
             console.error("Document image extract error:", imgErr);
           }
+          text = await extractPptx(bytes);
+        } else {
+          text = await extractXlsx(bytes);
         }
-        if (lowerName.endsWith(".pptx")) text = await extractPptx(bytes);
-        else if (lowerName.endsWith(".docx")) text = await extractDocx(bytes);
-        else text = await extractXlsx(bytes);
 
         if (!text || text.length < 10) {
           return new Response(JSON.stringify({

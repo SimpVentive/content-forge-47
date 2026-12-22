@@ -16,6 +16,7 @@ import { VideoTimelinePlacer } from "./VideoTimelinePlacer";
 import { FLIP_STYLES, HIGHLIGHT_PALETTES, PreviewActionBar, type FlipStyle, type HighlightPalette } from "./PreviewActionBar";
 import { AvatarNarrator } from "./AvatarNarrator";
 import { attachDocumentPictures } from "@/lib/documentPictureSlides";
+import { DOCUMENT_QUIZ_PLACEMENT, hasPictureMarkers, parseDocumentScreens, verbatimParagraphs, type DocumentQuizPlacement } from "@/lib/documentScreens";
 import { NarrativeFlipbook } from "./NarrativeFlipbook";
 import { VideoWithVisuals, type VisualOverlay } from "./VideoWithVisuals";
 import type { TopicNarrative } from "@/lib/visualNarrativeService";
@@ -272,6 +273,10 @@ type SlideType = "title" | "content" | "assessment" | "summary" | "video" | "nar
 interface Slide {
   /** Heading taken from the script ("# ..." line). Shown instead of the topic title when present. */
   slideHeading?: string;
+  /** "Use uploaded document without change": the screen shows and speaks its paragraphs exactly as written. */
+  verbatim?: boolean;
+  /** The document chapter this screen sits under (verbatim screens only). */
+  chapter?: string;
   type: SlideType;
   moduleIndex: number;
   moduleTitle: string;
@@ -422,7 +427,9 @@ function AnswerFeedbackBanner({ correct, revealed, letter }: { correct: boolean;
   );
 }
 
-export function inferContentTemplate(slide: Pick<Slide, "contentTemplate" | "topicIndex" | "topicPartIndex" | "topicPartCount">, hasVisual: boolean): ContentTemplate {
+export function inferContentTemplate(slide: Pick<Slide, "contentTemplate" | "topicIndex" | "topicPartIndex" | "topicPartCount" | "verbatim">, hasVisual: boolean): ContentTemplate {
+  // An unchanged document is shown as written: no scenario or consolidation panels built from its text.
+  if (slide.verbatim) return "guided-notes";
   // Legacy media-quiz and dashboard screens repeated the same paragraph across
   // Objective/Canvas/Explanation/Coaching panels and showed an empty "Did you know".
   // Both resolve to guided notes: the narrated lines shown once, with the trainer.
@@ -561,10 +568,14 @@ export function getOnScreenLines(content: string, maxLines = 10) {
   });
 }
 
-export function buildSlideNarration(slide: { type: string; content?: string; question?: any } | undefined, maxLines = 10): string {
+export function buildSlideNarration(slide: { type: string; content?: string; question?: any; verbatim?: boolean } | undefined, maxLines = 10): string {
   if (!slide) return "";
   if (slide.type === "assessment") return slide.question ? buildAssessmentNarration(slide.question) : "";
   if (slide.type !== "content") return "";
+  // An unchanged document is read out in full, word for word; a full stop is added only where a paragraph has no ending.
+  if (slide.verbatim) {
+    return verbatimParagraphs(slide.content || "").map((p) => (/[.!?]["'”’)\]]*$/.test(p) ? p : `${p}.`)).join(" ");
+  }
   return getOnScreenLines(slide.content || "", maxLines)
     .map((l: any) => String(l.text || "").trim().replace(/[.!?]*$/, "."))
     .filter((t: string) => t.length > 1)
@@ -629,43 +640,25 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
   const lessonBodies = resolveLessonContent(writerText, modules);
 
   // Document mode ("use uploaded document without change"): screens follow the document's own "Slide N" sections.
-  // Each section gets its screens, then its share of the assessment questions. Summary at the end.
+  // The screens are the document sections; DOCUMENT_QUIZ_PLACEMENT decides whether quiz screens are added. No summary screen.
   if ((visualData as any)?.verbatimScript === true && writerText.trim()) {
-    const docChunks = splitTopicContentIntoSlides(writerText, durationMinutes, maxLines);
-    const groups: { heading: string; chunks: typeof docChunks }[] = [];
-    for (const chunk of docChunks) {
-      const current = groups[groups.length - 1];
-      if (!current || (chunk.heading !== undefined && chunk.heading !== current.heading)) {
-        groups.push({ heading: chunk.heading || "", chunks: [chunk] });
-      } else {
-        current.chunks.push(chunk);
-      }
-    }
+    // A document with "Slide N" sections sets its own pages. Any other document is split into screen-sized pieces.
+    const pagination: string = (visualData as any)?.documentPagination || (/^\s*\[NEW SLIDE\]\s*$/im.test(writerText) ? "slides" : "none");
+    const screens = parseDocumentScreens(writerText, pagination === "slides" ? {} : {
+      paginate: (text) => splitTopicContentIntoSlides(text, durationMinutes, maxLines).map((chunk) => chunk.text),
+    });
+    const documentPictures: any[] = Array.isArray((visualData as any)?.documentPictures) ? (visualData as any).documentPictures : [];
     const firstModule = modules[0];
     const moduleIndex = 0;
     const moduleTitle = firstModule?.title || "";
     if (modules.length > 0) slides.push({ type: "title", moduleIndex, moduleTitle });
-    const sectionCount = Math.max(1, groups.length);
-    const totalQuestions = Math.min(mcqs.length, questionsPerModule.reduce((sum: number, n: number) => sum + n, 0));
+    // The document's slides are the course: no summary screen is added, and quiz screens only where the product rule asks.
+    const quizPlacement: DocumentQuizPlacement = DOCUMENT_QUIZ_PLACEMENT;
+    const sectionCount = Math.max(1, new Set(screens.map((screen) => screen.sectionIndex)).size);
+    const totalQuestions = quizPlacement === "none" ? 0 : Math.min(mcqs.length, questionsPerModule.reduce((sum: number, n: number) => sum + n, 0));
     let nextQuestion = 0;
-    groups.forEach((group, gi) => {
-      group.chunks.forEach((chunk, ci) => {
-        slides.push({
-          type: "content",
-          moduleIndex,
-          moduleTitle,
-          topicIndex: gi,
-          topicTitle: group.heading,
-          topicPartIndex: ci,
-          topicPartCount: group.chunks.length,
-          content: chunk.text,
-          wasTrimmedForLayout: chunk.wasTrimmed,
-          slideHeading: chunk.heading || (group.heading || undefined),
-        } as Slide);
-      });
-      // This section's share of the questions: an even split, with the first sections taking any remainder.
-      const share = Math.floor(totalQuestions / sectionCount) + (gi < totalQuestions % sectionCount ? 1 : 0);
-      for (let k = 0; k < share && nextQuestion < mcqs.length; k++, nextQuestion++) {
+    const pushQuestions = (count: number) => {
+      for (let k = 0; k < count && nextQuestion < totalQuestions; k++, nextQuestion++) {
         const authoredQuestion = mcqs[nextQuestion];
         if (!authoredQuestion) continue;
         const mcq = assessmentKindOf(authoredQuestion) === "mcq" ? normalizeAssessmentAnswer(authoredQuestion) : authoredQuestion;
@@ -675,10 +668,32 @@ export function buildSlides(rawOutputs: RawAgentOutputs, insertedVideos: Inserte
         const isScenario = shuffled.situation || shuffled.scenario || shuffled.context;
         slides.push({ type: "assessment", moduleIndex, moduleTitle, question: shuffled, contentTemplate: isScenario ? "scenario" : undefined });
       }
+    };
+    screens.forEach((screen, si) => {
+      const picture = screen.pictureIndex !== null ? documentPictures[screen.pictureIndex] : undefined;
+      slides.push({
+        type: "content",
+        moduleIndex,
+        moduleTitle,
+        topicIndex: screen.sectionIndex,
+        topicTitle: screen.heading,
+        topicPartIndex: screen.partIndex,
+        topicPartCount: screen.partCount,
+        content: screen.paragraphs.join("\n\n"),
+        slideHeading: screen.heading || undefined,
+        verbatim: true,
+        chapter: screen.chapter || undefined,
+        ...(picture?.dataUrl ? { visualImageDataUrl: picture.dataUrl, visualApproved: true, visualImageFromUpload: true } : {}),
+      } as Slide);
+      if (quizPlacement !== "each" || screens[si + 1]?.sectionIndex === screen.sectionIndex) return;
+      // After the section's last screen: its share of the questions, an even split with the first sections taking any remainder.
+      const gi = screen.sectionIndex;
+      pushQuestions(Math.floor(totalQuestions / sectionCount) + (gi < totalQuestions % sectionCount ? 1 : 0));
     });
-    slides.push({ type: "summary", moduleIndex, moduleTitle, takeaways: groups.slice(0, 3).map((g) => g.heading).filter(Boolean) });
-    const documentPictures = (visualData as any)?.documentPictures;
-    return { modules, slides: attachDocumentPictures(carryDiagramsForward(sequenceLessonSlides(slides)), documentPictures) };
+    if (quizPlacement === "end") pushQuestions(totalQuestions);
+    const ordered = carryDiagramsForward(sequenceLessonSlides(slides));
+    // Courses made before pictures were anchored in the text: place them by section title, as they were.
+    return { modules, slides: hasPictureMarkers(writerText) ? ordered : attachDocumentPictures(ordered, documentPictures) };
   }
 
   let topicCounter = 0;
@@ -2855,7 +2870,9 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
         const moduleLabel = `MODULE ${slide.moduleIndex + 1} - ${slide.moduleTitle}`.toUpperCase();
         const narratorSource = [parts.hook, ...parts.body].filter(Boolean).join(" ");
         const narratorExcerpt = getNarratorExcerpt(narratorSource || slide.content || "");
-        const chartLines = getOnScreenLines(slide.content || "", slideRules.maxLines);
+        const chartLines: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge" }> = slide.verbatim
+          ? verbatimParagraphs(slide.content || "").map((text) => ({ text, tone: "body" as const }))
+          : getOnScreenLines(slide.content || "", slideRules.maxLines);
         const contentTextStyle = {
           fontSize: `${Math.max(16, slideRules.minFontSize)}px`,
           lineHeight: slideRules.lineSpacing,
@@ -2863,7 +2880,14 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
 
         const normalizedNarrationSentences = narrationSentences.map((sentence) => stripNarratorMarkdown(sentence));
         let narrationCursor = 0;
-        const chartSentenceEntries = chartLines.map((line, index) => {
+        const chartSentenceEntries: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge"; sentenceIndex: number; sentenceEnd?: number }> = chartLines.map((line, index) => {
+          if (slide.verbatim) {
+            // A paragraph is one line on screen; it stays highlighted for all of its sentences.
+            const count = Math.max(1, (line.text.match(/[^.!?]+[.!?]+/g) || []).length);
+            const start = narrationCursor;
+            narrationCursor += count;
+            return { ...line, sentenceIndex: start, sentenceEnd: start + count - 1 };
+          }
           const normalizedLine = stripNarratorMarkdown(line.text);
           let sentenceIndex = -1;
 
@@ -2920,7 +2944,7 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
         const fallbackChartText = safeLearnerText(parts.hook)
           || safeLearnerText(narratorExcerpt)
           || (slide.topicTitle ? `This section covers ${slide.topicTitle}.` : "");
-        const safeChartEntries = chartSentenceEntries.length > 0
+        const safeChartEntries = chartSentenceEntries.length > 0 || slide.verbatim
           ? chartSentenceEntries
           : fallbackChartText
             ? [{ text: fallbackChartText, tone: "body" as const, sentenceIndex: -1 }]
@@ -3270,7 +3294,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                         aria-label={slide.visualAltText || `${slide.topicTitle} illustration`}>
                         <div className="mb-3 flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2">
-                            <span className="rounded-full bg-[#e8eef9] px-3 py-1 text-[11px] font-[800] uppercase tracking-[0.14em] text-[#4b6592]">AI visual</span>
+                            <span className="rounded-full bg-[#e8eef9] px-3 py-1 text-[11px] font-[800] uppercase tracking-[0.14em] text-[#4b6592]">{slide.verbatim && slide.visualImageFromUpload ? "From your document" : "AI visual"}</span>
                             {slide.visualApproved ? <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-[800] text-emerald-700">Approved</span> : null}
                           </div>
                           {visualControls}
@@ -3281,10 +3305,13 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                         {visualState?.error ? <p className="mt-2 text-[12px] font-semibold text-red-600">{visualState.error}</p> : null}
                       </div>
                     )}
+                    {/* An unchanged document shows its own chapter heading here, never a module name the app made up. */}
+                    {slide.verbatim && !slide.chapter ? null : (
                     <p className="mb-2 text-[12px] font-extrabold uppercase tracking-[0.18em]"
                       style={{ color: "#355fa8" }}>
-                      {moduleLabel}
+                      {slide.verbatim ? slide.chapter : moduleLabel}
                     </p>
+                    )}
                     <h2 className="mb-5 text-[28px] font-[900] leading-tight"
                       style={{ color: "#123d78" }}>
                       {slide.topicTitle}
@@ -3298,7 +3325,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                     <div className="space-y-2.5">
                       {safeChartEntries.length > 0 ? (
                         safeChartEntries.map((line, index) => {
-                          const isActive = highlightEnabled && isPlaying && highlightSentenceIdx >= 0 && line.sentenceIndex === highlightSentenceIdx;
+                          const isActive = highlightEnabled && isPlaying && highlightSentenceIdx >= 0 && highlightSentenceIdx >= line.sentenceIndex && highlightSentenceIdx <= (line.sentenceEnd ?? line.sentenceIndex);
 
                           return (
                           <div key={`${line.tone}-${index}`} className="flex items-start gap-3"
@@ -3335,7 +3362,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                           </div>
                           );
                         })
-                      ) : (
+                      ) : slide.verbatim ? null : (
                         <div className="text-center py-12">
                           <p className="text-[14px] font-medium text-[#7c8eb0]">
                             Content for this section will appear after the course has been fully generated.
@@ -3358,7 +3385,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                     aria-label={slide.visualAltText || `${slide.topicTitle} illustration`}>
                     <div className="mb-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
-                        <span className="rounded-full bg-[#e8eef9] px-3 py-1 text-[11px] font-[800] uppercase tracking-[0.14em] text-[#4b6592]">AI visual</span>
+                        <span className="rounded-full bg-[#e8eef9] px-3 py-1 text-[11px] font-[800] uppercase tracking-[0.14em] text-[#4b6592]">{slide.verbatim && slide.visualImageFromUpload ? "From your document" : "AI visual"}</span>
                         {slide.visualApproved ? <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-[800] text-emerald-700">Approved</span> : null}
                       </div>
                       {visualControls}
@@ -4685,6 +4712,18 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
 
 
 
+                {/* A course whose last screen is not a summary is completed from here. */}
+                {currentSlide === totalSlides - 1 && totalSlides > 1 && slides[currentSlide]?.type !== "summary" && !isAssessmentLocked(currentSlide) ? (
+                <button
+                  onClick={() => { if (canCompleteCourse) setShowCompletion(true); }}
+                  disabled={!canCompleteCourse}
+                  title={canCompleteCourse ? undefined : "View every screen to complete the course"}
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#1d4f93] whitespace-nowrap px-5 text-[14px] font-semibold text-white transition-all hover:bg-[#173f78] disabled:opacity-40 disabled:cursor-not-allowed"
+                  type="button"
+                >
+                  Complete Course
+                </button>
+                ) : (
                 <button
                   onClick={goNext}
                   disabled={currentSlide === totalSlides - 1 || isAssessmentLocked(currentSlide)}
@@ -4694,6 +4733,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                 >
                   Next <ChevronRight className="h-5 w-5" />
                 </button>
+                )}
               </div>
             </div>
           </div>

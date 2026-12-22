@@ -16,7 +16,7 @@ interface SidebarProps {
   inputText: string;
   setInputText: (v: string) => void;
   /** Pictures found in the uploaded Word/PowerPoint file, in order. Empty for other uploads. */
-  setDocumentImages?: (images: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string }[]) => void;
+  setDocumentImages?: (images: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string; line?: number; position?: "before" | "in" }[]) => void;
   onGenerate: () => void;
   onStop: () => void;
   isRunning: boolean;

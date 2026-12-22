@@ -280,11 +280,16 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
   }, [raw, archRaw, visualRaw]);
 
   // The narration of every slide, in slide order: the same text the learner preview speaks. Used by the trainer video.
+  const learnerSlides = React.useMemo(
+    () => buildSlides(rawOutputs, insertedVideos, courseDuration, slideLayout?.maxLines ?? 10, assessmentIntensity ?? "standard").slides,
+    [rawOutputs, insertedVideos, courseDuration, slideLayout, assessmentIntensity],
+  );
   const narrationSlides = React.useMemo(() => {
     const maxLines = slideLayout?.maxLines ?? 10;
-    const { slides } = buildSlides(rawOutputs, insertedVideos, courseDuration, maxLines, assessmentIntensity ?? "standard");
-    return slides.map((s) => ({ moduleIndex: s.moduleIndex, moduleTitle: s.moduleTitle, text: buildSlideNarration(s, maxLines) }));
-  }, [rawOutputs, insertedVideos, courseDuration, slideLayout, assessmentIntensity]);
+    return learnerSlides.map((s) => ({ moduleIndex: s.moduleIndex, moduleTitle: s.moduleTitle, text: buildSlideNarration(s, maxLines) }));
+  }, [learnerSlides, slideLayout]);
+  // An unchanged document: the slide preview shows the learner's own screens, so it has the document's slide count.
+  const documentSlides = React.useMemo(() => (learnerSlides.some((s) => s.verbatim) ? learnerSlides : undefined), [learnerSlides]);
 
   if (!data) return <pre className="text-[13px] text-foreground/90 whitespace-pre-wrap leading-[1.7]">{raw}</pre>;
 
@@ -428,6 +433,7 @@ const PackageView: React.FC<{ raw: string; archRaw: string; visualRaw: string; c
           courseTitle={courseTitle} companyLogo={companyLogo}
           insertedVideos={insertedVideos}
           avatarTrainerId={avatarTrainerId}
+          documentSlides={documentSlides}
         />
       )}
 

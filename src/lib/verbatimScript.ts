@@ -1,37 +1,116 @@
-// "Don't change content": the uploaded script is used word for word.
+// "Use uploaded document without change": the uploaded script is used word for word.
 // Only production labels are removed, so the learner never hears or sees them:
 //   - a speaker label at the start of a line: "Narrator:", "Lady:", "Man:" and similar
-//   - a "Slide N · title" heading, which starts a new slide and keeps its title
 //   - a line that is only a bracketed stage note, e.g. [IMAGE PLACEHOLDER ...] or [Pause]
-//   - a line that is only an "On screen, not spoken" note
+//   - a line that is only an "On screen, not spoken" or "Voice-over note" note
+//   - a note to the production team inside a slide heading, e.g. "(THIS INFOGRAPHIC TO BE PLACED on CONFIRMATION)"
+//   - the title page: anything written above the first "Slide N" heading, e.g. "Induction: E-Learning Script"
 // Everything else is kept exactly as the user wrote it.
+//
+// The result also carries the document's own structure as marker lines, which never reach the learner:
+//   [NEW SLIDE]      a "Slide N · title" heading: the document's page break. The title follows as "# title".
+//   [CHAPTER] title  a document heading that groups slides (Word Heading 1 / Heading 2).
+//   [PICTURE n]      picture n of the document sits here (1-based).
+// A document without "Slide N" headings is paged at its own headings instead.
 
-// Speaker labels in a script: "Narrator:", "Lady:", "Man:" and similar, at the start of a line.
-const NARRATOR_LABEL = /^\s*(narrator|lady|man|woman|host|presenter|speaker)\s*[:\-–—]\s*/i;
-// "Slide 2 · Renvion at a glance": the document's own slide heading becomes a slide break.
-const SLIDE_HEADING = /^\s*slide\s+\d+\s*[·.:–—-]\s*(.*)$/i;
+/** "Slide 4 · Title", "Slide 4: Title", "Slide 4 - Title" or "Slide 4" alone. Same rule as the document reader. */
+export const SLIDE_HEADING = /^\s*slide\s+(\d+)\s*(?:[·.:–—-]\s*(.*))?$/i;
+/** A heading line: "# Title" (the document reader marks Word headings this way). */
+export const DOCUMENT_HEADING = /^\s*#{1,3}\s+(.+?)\s*$/;
+export const PICTURE_MARKER = /^\s*\[PICTURE (\d+)\]\s*$/;
+export const CHAPTER_MARKER = /^\s*\[CHAPTER\]\s*(.*)$/;
+
+// A speaker label needs a colon, or a dash with spaces around it, so "Man-made" is not read as a label.
+const NARRATOR_LABEL = /^\s*(\[?)\s*(narrator|lady|man|woman|host|presenter|speaker)\s*(?::|\s[-–—]\s)[\s:]*/i;
 const BRACKETED_ONLY = /^\s*\[[^\]]*\]\s*$/;
 const ON_SCREEN_NOTE = /^\s*\(?\s*on[- ]screen\b[^\n]*not spoken[^\n]*$/i;
+const VOICE_OVER_NOTE = /^\s*\(?\s*voice[- ]?over note\b/i;
 const IMAGE_PLACEHOLDER = /^\s*\[?\s*IMAGE PLACEHOLDER\b/i;
 
-export function prepareVerbatimScript(source: string): string {
+// A note to the production team in brackets: it names a production task, or is written mostly in capitals.
+const BRACKETED_NOTE = /\s*[(\[]([^()\[\]]*)[)\]]/g;
+const PRODUCTION_WORDS = /\b(to be (placed|added|inserted|confirmed|decided|updated|replaced|finali[sz]ed|provided|shared)|placeholder|info\s?graphic|tbc|tbd|on confirmation|insert (image|picture|graphic|video)|not spoken|for (the )?(designer|developer|editor|production))\b/i;
+
+function isProductionNote(note: string): boolean {
+  if (PRODUCTION_WORDS.test(note)) return true;
+  const words = note.split(/\s+/).filter((word) => /[a-z]/i.test(word));
+  const capitals = words.filter((word) => word.length > 1 && word === word.toUpperCase());
+  return words.length >= 3 && capitals.length / words.length >= 0.6;
+}
+
+/** A heading without the production notes written into it; other brackets, such as "(MSW)" or "(part one)", stay. */
+export function withoutProductionNotes(heading: string): string {
+  const cleaned = heading.replace(BRACKETED_NOTE, (whole, note: string) => (isProductionNote(note) ? "" : whole)).replace(/\s{2,}/g, " ").trim();
+  return cleaned || heading.trim();
+}
+
+/** Where a picture sits in the uploaded text, as reported by the document reader. */
+export interface PictureAnchor {
+  line?: number | null;
+  position?: "before" | "in" | string | null;
+}
+
+export type DocumentPagination = "slides" | "headings" | "none";
+
+/** How the document pages itself: by its "Slide N" headings, by its own headings, or not at all. */
+export function documentPaginationOf(source: string): DocumentPagination {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.some((line) => SLIDE_HEADING.test(line))) return "slides";
+  if (lines.some((line) => DOCUMENT_HEADING.test(line))) return "headings";
+  return "none";
+}
+
+export function prepareVerbatimScript(source: string, pictures: PictureAnchor[] = []): string {
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const pagination = documentPaginationOf(source);
   const kept: string[] = [];
-  for (const rawLine of source.replace(/\r\n?/g, "\n").split("\n")) {
-    if (BRACKETED_ONLY.test(rawLine)) continue;
-    if (ON_SCREEN_NOTE.test(rawLine)) continue;
-    if (IMAGE_PLACEHOLDER.test(rawLine)) continue;
-    const heading = rawLine.match(SLIDE_HEADING);
-    if (heading) {
-      // A "# " heading: shown as the slide heading, and left out of the narration.
+  const markers = (lineIndex: number, position: "before" | "in") => {
+    pictures.forEach((picture, n) => {
+      if (typeof picture?.line !== "number") return;
+      const where = picture.position === "in" ? "in" : "before";
+      const at = Math.min(Math.max(0, picture.line), lines.length);
+      if (at === lineIndex && where === position) kept.push(`[PICTURE ${n + 1}]`);
+    });
+  };
+
+  lines.forEach((rawLine, i) => {
+    // A picture standing alone above this line stays with the text before it.
+    markers(i, "before");
+    const slide = rawLine.match(SLIDE_HEADING);
+    const heading = slide ? null : rawLine.match(DOCUMENT_HEADING);
+    if (slide || (heading && pagination === "headings")) {
+      const title = withoutProductionNotes((slide ? slide[2] || "" : heading![1]).trim());
       kept.push("[NEW SLIDE]");
-      if (heading[1].trim()) kept.push(`# ${heading[1].trim()}`);
-      continue;
+      // A "# " heading: shown as the slide heading, and left out of the narration.
+      if (title) kept.push(`# ${title}`);
+      markers(i, "in");
+      return;
     }
-    const line = rawLine.replace(NARRATOR_LABEL, "");
+    if (heading) {
+      // A top-level heading above the first slide is the document's title, not a chapter of slides.
+      const isDocumentTitle = /^\s*#\s/.test(rawLine) && !kept.includes("[NEW SLIDE]");
+      if (!isDocumentTitle) kept.push(`[CHAPTER] ${heading[1].trim()}`);
+      markers(i, "in");
+      return;
+    }
+    markers(i, "in");
+    // The title page above the first slide is not one of the document's slides, so it is not shown or read out.
+    if (pagination === "slides" && !kept.includes("[NEW SLIDE]")) return;
+    if (ON_SCREEN_NOTE.test(rawLine) || VOICE_OVER_NOTE.test(rawLine) || IMAGE_PLACEHOLDER.test(rawLine)) return;
+    const label = rawLine.match(NARRATOR_LABEL);
+    if (!label && BRACKETED_ONLY.test(rawLine)) return;
+    let line = rawLine;
+    if (label) {
+      line = rawLine.slice(label[0].length);
+      // "[Narrator: text]" is narration in brackets, not a stage note: the words are kept.
+      if (label[1]) line = line.replace(/\]\s*$/, "");
+    }
     // A line that was only "Narrator:" becomes empty; drop it rather than leave a blank line.
-    if (rawLine.trim() !== "" && line.trim() === "") continue;
+    if (rawLine.trim() !== "" && line.trim() === "") return;
     kept.push(line.replace(/\s+$/, ""));
-  }
+  });
+  markers(lines.length, "before");
+  markers(lines.length, "in");
   return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 

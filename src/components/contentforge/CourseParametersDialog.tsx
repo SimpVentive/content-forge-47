@@ -1227,7 +1227,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
                 <strong>Use uploaded document without change</strong>
                 <br />
                 <span className="text-[11px] text-muted-foreground">
-                  Uses the uploaded wording exactly. The word "Narrator" and stage notes are removed. Timing is locked while this is ticked.
+                  Uses the uploaded wording exactly, with one screen for each slide of the document. Quiz questions are added together at the end, when assessments are enabled. The word "Narrator", stage notes, production notes in slide headings and the title page above the first slide are removed. Timing is locked while this is ticked.
                 </span>
               </span>
             </label>
@@ -1239,7 +1239,7 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
                     <strong>Use the pictures in the document</strong>
                     <br />
                     <span className="text-[11px] text-muted-foreground">
-                      Placed in the order they appear in the file, one per topic.
+                      Each picture goes on the screen of the section it sits in.
                     </span>
                   </span>
                 </label>
