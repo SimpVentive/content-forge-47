@@ -79,3 +79,19 @@ export function applyDocumentPictures(
 
   return { placed, unused: Math.max(0, pictures.length - next), withoutPicture, assignments };
 }
+
+/**
+ * The same JSON with every embedded picture (data: URL) removed. Used for agent prompts,
+ * which must not carry image bytes: a few pictures add millions of tokens.
+ */
+export function stripImageData(json: string): string {
+  try {
+    return JSON.stringify(JSON.parse(json), (key, value) =>
+      (key === "generated_image_data_url" || key === "dataUrl") && typeof value === "string" && value.startsWith("data:")
+        ? undefined
+        : value,
+    );
+  } catch {
+    return json;
+  }
+}

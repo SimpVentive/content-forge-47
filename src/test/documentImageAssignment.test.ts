@@ -133,3 +133,18 @@ describe("pictures keep the section they sit under", () => {
     expect(pics[0].sectionNumber).toBeNull();
   });
 });
+
+describe("stripImageData", () => {
+  it("removes picture bytes but keeps everything else", async () => {
+    const { stripImageData } = await import("@/lib/documentImageAssignment");
+    const json = JSON.stringify({
+      modules: [{ topic_visuals: [{ topic_title: "A", generated_image_data_url: "data:image/png;base64,AAAA", image_source: "document" }] }],
+      documentPictures: [{ name: "a.png", dataUrl: "data:image/png;base64,BBBB", sectionTitle: "Welcome" }],
+    });
+    const out = JSON.parse(stripImageData(json));
+    expect(JSON.stringify(out)).not.toContain("base64");
+    expect(out.modules[0].topic_visuals[0].topic_title).toBe("A");
+    expect(out.modules[0].topic_visuals[0].image_source).toBe("document");
+    expect(out.documentPictures[0].sectionTitle).toBe("Welcome");
+  });
+});

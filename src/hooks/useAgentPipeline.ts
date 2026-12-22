@@ -30,7 +30,7 @@ import { checkAndPrepareAsset, recordAssetUsage, type SelectedAsset } from "@/li
 import { describeImageFailure, requireNarrativeImages } from "@/lib/imageGenerationFailure";
 import { isCutOff } from "@/lib/replyCompleteness";
 import { containsNarratorWord, prepareVerbatimScript } from "@/lib/verbatimScript";
-import { applyDocumentPictures } from "@/lib/documentImageAssignment";
+import { applyDocumentPictures, stripImageData } from "@/lib/documentImageAssignment";
 import { checkRepagination } from "@/lib/repaginationGuardrail";
 import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
 
@@ -983,6 +983,8 @@ export function useAgentPipeline() {
     let archResult = "";
     let writerResult = "";
     let visualResult = "";
+    // The visual output with its pictures. Agent prompts get visualResult, which has no picture bytes.
+    let visualWithImages = "";
     let animResult = "";
     let complianceResult = "";
     let assessmentResult = "";
@@ -1656,14 +1658,15 @@ ZERO-REPETITION RULE — ABSOLUTE:
           // Placement is by order. Each line shows the picture and the topic it went on, so a wrong one can be spotted and replaced.
           for (const a of placement.assignments) addLog(`Visual Design Agent: Document picture "${a.picture}" → topic "${a.topic}"`);
           if (placement.withoutPicture > 0) addLog(`Visual Design Agent: ${placement.withoutPicture} topic(s) have no picture (AI pictures are off).`);
-          visualResult = JSON.stringify(docVisual);
-          setRawOutputs((prev) => ({ ...prev, visual: visualResult }));
+          visualWithImages = JSON.stringify(docVisual);
+          visualResult = stripImageData(visualWithImages);
+          setRawOutputs((prev) => ({ ...prev, visual: visualWithImages }));
         }
 
         // ── SVG Generation Pass ──
         addLog("Visual Design Agent: Generating SVG infographics and AI scene visuals...");
         try {
-          const visParsed = JSON.parse(visualResult || "{}");
+          const visParsed = JSON.parse(visualWithImages || visualResult || "{}");
           const visModules = visParsed.modules || [];
           const archParsed = JSON.parse(archResult || "{}");
           const archMods = archParsed.modules || archParsed.course_structure?.modules || archParsed.course_modules || [];
