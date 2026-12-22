@@ -1,0 +1,1 @@
+DROP POLICY IF EXISTS rates_select_authenticated ON public.api_provider_rates;

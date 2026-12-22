@@ -43,6 +43,13 @@
       "when": 1795152613355,
       "tag": "0005_create_qa_lessons",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797925962864,
+      "tag": "0006_restrict_provider_rates_read_to_admins",
+      "breakpoints": true
     }
   ]
 }
