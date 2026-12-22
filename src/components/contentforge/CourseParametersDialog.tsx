@@ -1,5 +1,6 @@
 ﻿import React, { useState, useMemo, useEffect } from "react";
 import type { NarratorEvery, NarratorSide } from "@/lib/narratorLayout";
+import { documentPaginationOf } from "@/lib/verbatimScript";
 import { X, Settings2, AlertTriangle, Info, Check, Loader2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { TrainerGrid } from "./TrainerGrid";
@@ -73,6 +74,7 @@ export const ELEVENLABS_LANGUAGES = [
 interface CourseParametersDialogProps {
   open: boolean;
   courseTitle: string;
+  sourceText?: string;
   estimatedMinutes?: number | null;
   /** Whether the YouTube agent is enabled in the orchestrator. Hides YouTube-only setup sections when false. */
   youtubeAgentEnabled?: boolean;
@@ -251,7 +253,7 @@ const InfoHint: React.FC<{ text: string }> = ({ text }) => (
 );
 
 export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
-  open, courseTitle, estimatedMinutes, youtubeAgentEnabled = true, initialLearningType = "static", initialAssessmentTypes, contentType = "learning-course", onConfirm, onCancel,
+  open, courseTitle, sourceText = "", estimatedMinutes, youtubeAgentEnabled = true, initialLearningType = "static", initialAssessmentTypes, contentType = "learning-course", onConfirm, onCancel,
 }) => {
   const headingFont = '"Poppins", sans-serif';
   const bodyFont = '"Inter", sans-serif';
@@ -322,6 +324,8 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
   const [narratorSide, setNarratorSide] = useState<NarratorSide>("right");
   const [narratorEvery, setNarratorEvery] = useState<NarratorEvery>(4);
   const [keepContent, setKeepContent] = useState(false);
+  const documentDefinesSlides = useMemo(() => documentPaginationOf(sourceText) === "slides", [sourceText]);
+  const lineLimitDisabled = keepContent && documentDefinesSlides;
   const [useDocumentImages, setUseDocumentImages] = useState(true);
   const [useAiImages, setUseAiImages] = useState(true);
   const [resourcesPanelEnabled, setResourcesPanelEnabled] = useState(true);
@@ -1552,8 +1556,10 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
                 {MAX_LINE_OPTIONS.map((value) => (
                   <button
                     key={value}
+                    disabled={lineLimitDisabled}
+                    aria-describedby={lineLimitDisabled ? "document-line-limit-hint" : undefined}
                     onClick={() => setMaxLines(value)}
-                    className={`h-9 px-4 rounded-full text-[13px] font-semibold border transition-all duration-200 ease-in-out ${
+                    className={`h-9 px-4 rounded-full text-[13px] font-semibold border transition-all duration-200 ease-in-out disabled:opacity-50 disabled:cursor-not-allowed ${
                       maxLines === value
                           ? "text-white"
                           : "border-[#E5E7EB] text-[#2E2E2E] hover:border-[#6EC1E4]"
@@ -1564,6 +1570,11 @@ export const CourseParametersDialog: React.FC<CourseParametersDialogProps> = ({
                   </button>
                 ))}
               </div>
+              {lineLimitDisabled && (
+                <p id="document-line-limit-hint" className="mt-2 text-[12px] text-muted-foreground">
+                  Not applicable: your unchanged document defines its own slides. All text is preserved.
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">

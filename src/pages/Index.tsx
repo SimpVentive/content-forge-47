@@ -997,6 +997,7 @@ const Index = () => {
                 <CourseParametersDialog
                   open={showParamsDialog}
                   courseTitle={courseTitle}
+                  sourceText={inputText}
                   estimatedMinutes={estimateMinutesCombined(inputText, uploadedDocMeta?.fileSize, uploadedDocMeta?.fileName)}
                   youtubeAgentEnabled={agentToggles.youtube}
                   initialLearningType={learningType as "static" | "video" | "image"}
