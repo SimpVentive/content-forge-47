@@ -16,7 +16,7 @@ import { VideoTimelinePlacer } from "./VideoTimelinePlacer";
 import { FLIP_STYLES, HIGHLIGHT_PALETTES, PreviewActionBar, type FlipStyle, type HighlightPalette } from "./PreviewActionBar";
 import { AvatarNarrator } from "./AvatarNarrator";
 import { attachDocumentPictures } from "@/lib/documentPictureSlides";
-import { DOCUMENT_QUIZ_PLACEMENT, hasPictureMarkers, parseDocumentScreens, verbatimParagraphs, type DocumentQuizPlacement } from "@/lib/documentScreens";
+import { DOCUMENT_QUIZ_PLACEMENT, hasPictureMarkers, parseDocumentScreens, spokenTableRow, verbatimBlocks, verbatimParagraphs, type DocumentQuizPlacement } from "@/lib/documentScreens";
 import { NarrativeFlipbook } from "./NarrativeFlipbook";
 import { VideoWithVisuals, type VisualOverlay } from "./VideoWithVisuals";
 import type { TopicNarrative } from "@/lib/visualNarrativeService";
@@ -574,7 +574,10 @@ export function buildSlideNarration(slide: { type: string; content?: string; que
   if (slide.type !== "content") return "";
   // An unchanged document is read out in full, word for word; a full stop is added only where a paragraph has no ending.
   if (slide.verbatim) {
-    return verbatimParagraphs(slide.content || "").map((p) => (/[.!?]["'”’)\]]*$/.test(p) ? p : `${p}.`)).join(" ");
+    return verbatimBlocks(slide.content || "")
+      .flatMap((block) => (block.table ? block.table.map(spokenTableRow) : [block.text]))
+      .map((p) => (/[.!?]["'”’)\]]*$/.test(p) ? p : `${p}.`))
+      .join(" ");
   }
   return getOnScreenLines(slide.content || "", maxLines)
     .map((l: any) => String(l.text || "").trim().replace(/[.!?]*$/, "."))
@@ -2877,8 +2880,10 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
         const moduleLabel = `MODULE ${slide.moduleIndex + 1} - ${slide.moduleTitle}`.toUpperCase();
         const narratorSource = [parts.hook, ...parts.body].filter(Boolean).join(" ");
         const narratorExcerpt = getNarratorExcerpt(narratorSource || slide.content || "");
-        const chartLines: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge" }> = slide.verbatim
-          ? verbatimParagraphs(slide.content || "").map((text) => ({ text, tone: "body" as const }))
+        const chartLines: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge"; table?: string[][] }> = slide.verbatim
+          ? verbatimBlocks(slide.content || "").map((block) => block.table
+              ? { text: block.table.map((row) => row.filter(Boolean).join(", ")).join("; "), tone: "body" as const, table: block.table }
+              : { text: block.text, tone: "body" as const })
           : getOnScreenLines(slide.content || "", slideRules.maxLines);
         const contentTextStyle = {
           fontSize: `${Math.max(16, slideRules.minFontSize)}px`,
@@ -2887,10 +2892,11 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
 
         const normalizedNarrationSentences = narrationSentences.map((sentence) => stripNarratorMarkdown(sentence));
         let narrationCursor = 0;
-        const chartSentenceEntries: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge"; sentenceIndex: number; sentenceEnd?: number }> = chartLines.map((line, index) => {
+        const chartSentenceEntries: Array<{ text: string; tone: "lead" | "body" | "takeaway" | "challenge"; sentenceIndex: number; sentenceEnd?: number; table?: string[][] }> = chartLines.map((line, index) => {
           if (slide.verbatim) {
             // A paragraph is one line on screen; it stays highlighted for all of its sentences.
-            const count = Math.max(1, (line.text.match(/[^.!?]+[.!?]+/g) || []).length);
+            // A table block is read one sentence per row.
+            const count = line.table ? line.table.length : Math.max(1, (line.text.match(/[^.!?]+[.!?]+/g) || []).length);
             const start = narrationCursor;
             narrationCursor += count;
             return { ...line, sentenceIndex: start, sentenceEnd: start + count - 1 };
@@ -3337,6 +3343,14 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                           return (
                           <div key={`${line.tone}-${index}`} className="flex items-start gap-3"
                             style={{ animation: `chartLineIn 360ms cubic-bezier(0.22, 1, 0.36, 1) ${120 + index * 55}ms both` }}>
+                            {line.table ? (
+                              <DocumentTable
+                                rows={line.table}
+                                color="#2c5ea5"
+                                contentStyle={contentTextStyle}
+                                highlight={isActive ? activeHighlightPalette : null}
+                              />
+                            ) : (<>
                             <div className="mt-[0.72em] h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{ background: line.tone === "takeaway" ? "#f59e0b" : line.tone === "challenge" ? "#7c3aed" : "#1d4ed8" }}
                             />
@@ -3366,6 +3380,7 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                             >
                               {line.text}
                             </p>
+                            </>)}
                           </div>
                           );
                         })
@@ -4802,3 +4817,49 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
   );
 };
 
+
+/** A table of an uploaded document, drawn as a table: its first row is the header, as in the document. */
+function DocumentTable({
+  rows,
+  color,
+  contentStyle,
+  highlight,
+}: {
+  rows: string[][];
+  color: string;
+  contentStyle: React.CSSProperties;
+  highlight: { background: string; border: string; foreground: string } | null;
+}) {
+  const [head = [], ...body] = rows;
+  const columns = Math.max(1, ...rows.map((row) => row.length));
+  const cellsOf = (row: string[]) => Array.from({ length: columns }, (_, i) => row[i] ?? "");
+  return (
+    <div
+      className="min-w-0 flex-1 overflow-x-auto"
+      style={{
+        padding: "4px 8px",
+        borderRadius: "10px",
+        ...(highlight ? { background: highlight.background, boxShadow: `inset 4px 0 0 ${highlight.border}` } : {}),
+      }}
+    >
+      <table className="w-full border-collapse" style={{ ...contentStyle, color: highlight ? highlight.foreground : color }}>
+        <thead>
+          <tr>
+            {cellsOf(head).map((cell, i) => (
+              <th key={i} className="border-b-2 px-2 py-1 text-left font-[800]" style={{ borderColor: "#1d4ed8" }}>{cell}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((row, r) => (
+            <tr key={r} className="border-b border-[#c7d7f2]">
+              {cellsOf(row).map((cell, i) => (
+                <td key={i} className="px-2 py-1 align-top">{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

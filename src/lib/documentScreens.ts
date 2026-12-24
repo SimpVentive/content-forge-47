@@ -134,6 +134,44 @@ export function verbatimParagraphs(content: string): string[] {
   return String(content || "").split(/\n\n+/).map((paragraph) => paragraph.trim()).filter(Boolean);
 }
 
+/** A table row as the document reader writes it: "| cell | cell | cell |". */
+export function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.length >= 2 && t.startsWith("|") && t.endsWith("|");
+}
+
+/** The cells of a table row, in order. An empty cell stays "" so the columns line up. */
+export function tableRowCells(line: string): string[] {
+  return line.trim().slice(1, -1).split("|").map((cell) => cell.trim());
+}
+
+/** A screen's paragraphs as blocks: consecutive table rows form one table block. */
+export interface VerbatimBlock {
+  text: string;
+  table?: string[][];
+}
+
+export function verbatimBlocks(content: string): VerbatimBlock[] {
+  const blocks: VerbatimBlock[] = [];
+  for (const paragraph of verbatimParagraphs(content)) {
+    if (!isTableRow(paragraph)) {
+      blocks.push({ text: paragraph });
+      continue;
+    }
+    const row = tableRowCells(paragraph);
+    const last = blocks[blocks.length - 1];
+    if (last?.table) last.table.push(row);
+    else blocks.push({ text: "", table: [row] });
+  }
+  return blocks;
+}
+
+/** A table row read aloud: its non-empty cells, comma-separated, as one sentence. */
+export function spokenTableRow(cells: string[]): string {
+  const spoken = cells.filter(Boolean).join(", ");
+  return /[.!?]$/.test(spoken) ? spoken : `${spoken}.`;
+}
+
 /** True when the course was made with "Use uploaded document without change" (read from the visual step's output). */
 export function isDocumentModeCourse(visualRaw: string | undefined | null): boolean {
   return typeof visualRaw === "string" && /"verbatimScript"\s*:\s*true/.test(visualRaw);

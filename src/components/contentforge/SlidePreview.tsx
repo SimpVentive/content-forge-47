@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Volume2, X, Youtube } from "lucid
 import { isPlaceholderToken, safeLearnerText, stripNarratorMarkdown } from "@/lib/textCleaningUtility";
 import { AVATAR_TRAINERS, getTrainerMedia, getAvatarEnv } from "@/lib/avatarTrainers";
 import type { InsertedVideo } from "./VideosTab";
-import { verbatimParagraphs } from "@/lib/documentScreens";
+import { verbatimBlocks, verbatimParagraphs } from "@/lib/documentScreens";
 import { splitTopicContentIntoSlides } from "@/lib/slideBuilder";
 
 interface SlidePreviewProps {
@@ -83,8 +83,19 @@ const DocumentSlide: React.FC<{ slide: SlideData }> = ({ slide }) => (
         {slide.chapter && <p className="text-[11px] font-[900] uppercase tracking-[0.16em] text-muted-foreground">{slide.chapter}</p>}
         {slide.topicTitle && <h3 className="mt-1 text-[22px] font-[900] leading-tight text-primary">{slide.topicTitle}</h3>}
         <div className="mt-3 space-y-2">
-          {(slide.paragraphs || []).map((paragraph, i) => (
-            <p key={i} className="text-[13px] leading-relaxed text-foreground/85">{paragraph}</p>
+          {verbatimBlocks((slide.paragraphs || []).join("\n\n")).map((block, i) => block.table ? (
+            <table key={i} className="w-full border-collapse text-[13px] text-foreground/85">
+              <thead>
+                <tr>{block.table[0].map((cell, c) => <th key={c} className="border-b-2 border-primary px-2 py-1 text-left font-[800]">{cell}</th>)}</tr>
+              </thead>
+              <tbody>
+                {block.table.slice(1).map((row, r) => (
+                  <tr key={r} className="border-b border-border">{row.map((cell, c) => <td key={c} className="px-2 py-1 align-top">{cell}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p key={i} className="text-[13px] leading-relaxed text-foreground/85">{block.text}</p>
           ))}
         </div>
       </div>
