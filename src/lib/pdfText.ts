@@ -23,6 +23,9 @@ export interface PositionedLine {
   text: string;
   /** Baseline height on the page (PDF units), or null when the reader gave no position. */
   y: number | null;
+  /** Horizontal extent of the line on the page, when known. */
+  left?: number;
+  right?: number;
 }
 
 const MIN_PICTURE_SIDE = 60; // px: smaller pictures are bullets, logos and rules
@@ -42,10 +45,12 @@ export function positionedLinesFromItems(items: PdfTextItem[]): PositionedLine[]
   let lineY: number | null = null;
   let lastY: number | null = null;
   let lastEnd: number | null = null;
+  let lineLeft: number | undefined;
   const endLine = () => {
-    if (line.trim()) lines.push({ text: line, y: lineY });
+    if (line.trim()) lines.push({ text: line, y: lineY, left: lineLeft, right: lastEnd ?? undefined });
     line = "";
     lineY = null;
+    lineLeft = undefined;
     lastY = null;
     lastEnd = null;
   };
@@ -65,7 +70,10 @@ export function positionedLinesFromItems(items: PdfTextItem[]): PositionedLine[]
       } else if (!hasPosition && line && !line.endsWith(" ") && !str.startsWith(" ")) {
         line += " ";
       }
-      if (!line) lineY = hasPosition ? y : null;
+      if (!line) {
+        lineY = hasPosition ? y : null;
+        lineLeft = hasPosition ? x : undefined;
+      }
       line += str;
       if (hasPosition) {
         lastY = y;
@@ -75,7 +83,44 @@ export function positionedLinesFromItems(items: PdfTextItem[]): PositionedLine[]
     if (item.hasEOL) endLine();
   }
   endLine();
-  return lines.map((l) => ({ text: l.text.replace(/\s+/g, " ").trim(), y: l.y })).filter((l) => l.text);
+  return lines
+    .map((l) => ({ ...l, text: l.text.replace(/\s+/g, " ").trim() }))
+    .filter((l) => l.text);
+}
+
+/**
+ * Joins the visual lines of a page into paragraphs. A PDF wraps every paragraph at the page
+ * width, so a line that is nearly full width continues into the next line. A line that stops
+ * short, or a larger vertical gap, ends the paragraph (headings, list items, the last line of a paragraph).
+ */
+export function joinIntoParagraphs(lines: PositionedLine[]): PositionedLine[] {
+  if (lines.length < 2) return lines;
+  const gaps = lines.slice(1).map((l, i) => (lines[i].y !== null && l.y !== null ? lines[i].y! - l.y! : NaN)).filter((g) => g > 0);
+  const sortedGaps = [...gaps].sort((a, b) => a - b);
+  const typicalGap = sortedGaps.length ? sortedGaps[Math.floor(sortedGaps.length / 2)] : 0;
+  const rights = lines.map((l) => l.right).filter((v): v is number => typeof v === "number");
+  const lefts = lines.map((l) => l.left).filter((v): v is number => typeof v === "number");
+  const pageWidth = rights.length && lefts.length ? Math.max(...rights) - Math.min(...lefts) : 0;
+
+  const paragraphs: PositionedLine[] = [];
+  let current: PositionedLine = { ...lines[0] };
+  for (let i = 1; i < lines.length; i++) {
+    const prev = lines[i - 1];
+    const next = lines[i];
+    const gap = prev.y !== null && next.y !== null ? prev.y - next.y : NaN;
+    const prevWidth = typeof prev.right === "number" && typeof prev.left === "number" ? prev.right - prev.left : NaN;
+    const prevIsFull = pageWidth > 0 && Number.isFinite(prevWidth) ? prevWidth >= 0.8 * pageWidth : false;
+    const bigGap = typicalGap > 0 && Number.isFinite(gap) && gap > typicalGap * 1.5;
+    if (prevIsFull && !bigGap) {
+      current.text = `${current.text} ${next.text}`;
+      current.right = next.right;
+    } else {
+      paragraphs.push(current);
+      current = { ...next };
+    }
+  }
+  paragraphs.push(current);
+  return paragraphs;
 }
 
 export function textLinesFromItems(items: PdfTextItem[]): string[] {
@@ -190,7 +235,7 @@ export async function extractPdfTextInBrowser(file: File | ArrayBuffer): Promise
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    const lines = positionedLinesFromItems(content.items as PdfTextItem[]);
+    const lines = joinIntoParagraphs(positionedLinesFromItems(content.items as PdfTextItem[]));
     const pageStart = allLines.length;
     allLines.push(...lines.map((l) => l.text));
 

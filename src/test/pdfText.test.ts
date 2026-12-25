@@ -40,3 +40,28 @@ describe("picture placement", () => {
     expect(rebuilt.map((l) => l.y)).toEqual([700, 680]);
   });
 });
+
+import { joinIntoParagraphs, type PositionedLine } from "@/lib/pdfText";
+
+describe("joinIntoParagraphs", () => {
+  // Full-width wrapped lines form one paragraph; the short last line and the heading each end theirs.
+  const row = (text: string, y: number, right: number): PositionedLine => ({ text, y, left: 72, right });
+  it("joins wrapped full-width lines into one paragraph", () => {
+    const joined = joinIntoParagraphs([
+      row("Learning outcome: Recognise each tool, interpret a simple example and select the right tool for a", 700, 540),
+      row("quality problem.", 686, 150),
+      row("Next paragraph starts here and is long enough to fill the width of the page.", 660, 540),
+      row("Short line.", 646, 200),
+    ]);
+    expect(joined.map((p) => p.text)).toEqual([
+      "Learning outcome: Recognise each tool, interpret a simple example and select the right tool for a quality problem.",
+      "Next paragraph starts here and is long enough to fill the width of the page. Short line.",
+    ]);
+  });
+  it("starts a new paragraph after a large vertical gap", () => {
+    const body = [700, 686, 672, 658, 644].map((y) => row("A full line of text that runs right across the page width for this test case.", y, 540));
+    const joined = joinIntoParagraphs([...body, row("Starts after a big space.", 600, 300)]);
+    expect(joined.map((p) => p.text)).toHaveLength(2);
+    expect(joined[1].text).toBe("Starts after a big space.");
+  });
+});
