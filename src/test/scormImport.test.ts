@@ -19,7 +19,7 @@ describe("readContentForgePackage", () => {
   it("reads a ContentForge package", async () => {
     const zip = new JSZip();
     zip.file("index.html", `<script>window.__CONTENTFORGE_COURSE__=${serializeCourseData({ courseTitle: "Ramky", rawOutputs: { writer: "Hi." } })};</script>`);
-    const blob = await zip.generateAsync({ type: "uint8array" });
+    const blob = await zip.generateAsync({ type: "arraybuffer" });
     const file = new File([blob], "ramky.zip", { type: "application/zip" });
     const imported = await readContentForgePackage(file);
     expect(imported.courseTitle).toBe("Ramky");
@@ -29,7 +29,7 @@ describe("readContentForgePackage", () => {
   it("refuses a SCORM file that is not from ContentForge", async () => {
     const zip = new JSZip();
     zip.file("index.html", "<html><script src=\"player.js\"></script></html>");
-    const blob = await zip.generateAsync({ type: "uint8array" });
+    const blob = await zip.generateAsync({ type: "arraybuffer" });
     await expect(readContentForgePackage(new File([blob], "other.zip"))).rejects.toThrow(/not a ContentForge package/);
   });
 
