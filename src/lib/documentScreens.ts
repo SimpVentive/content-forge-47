@@ -7,6 +7,7 @@
 import { CHAPTER_MARKER, DOCUMENT_HEADING, PAUSE_MARKER, PICTURE_MARKER, withoutProductionNotes } from "@/lib/verbatimScript";
 
 const NEW_SLIDE = /^\s*\[NEW SLIDE\]\s*$/i;
+const SCREEN_BREAK = /^\s*\[SCREEN BREAK\]\s*$/i;
 
 /**
  * Where quiz questions go when the document is used unchanged.
@@ -73,6 +74,11 @@ export function parseDocumentScreens(script: string, options: DocumentScreenOpti
     if (!line) continue;
     if (NEW_SLIDE.test(line)) {
       open(true);
+      continue;
+    }
+    if (SCREEN_BREAK.test(line)) {
+      // A forced break: whatever follows starts a new screen, and the marker itself is never shown.
+      section = null;
       continue;
     }
     const chapterLine = line.match(CHAPTER_MARKER);

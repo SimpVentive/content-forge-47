@@ -88,6 +88,9 @@ export function positionedLinesFromItems(items: PdfTextItem[]): PositionedLine[]
     .filter((l) => l.text);
 }
 
+// Author markers that must stay on their own line: a forced break and a pause.
+const STANDALONE_MARKER = /^\s*(<break>|\[\s*pause\s+\d+[^\]]*\])\s*$/i;
+
 /**
  * Joins the visual lines of a page into paragraphs. A PDF wraps every paragraph at the page
  * width, so a line that is nearly full width continues into the next line. A line that stops
@@ -111,7 +114,8 @@ export function joinIntoParagraphs(lines: PositionedLine[]): PositionedLine[] {
     const prevWidth = typeof prev.right === "number" && typeof prev.left === "number" ? prev.right - prev.left : NaN;
     const prevIsFull = pageWidth > 0 && Number.isFinite(prevWidth) ? prevWidth >= 0.8 * pageWidth : false;
     const bigGap = typicalGap > 0 && Number.isFinite(gap) && gap > typicalGap * 1.5;
-    if (prevIsFull && !bigGap) {
+    const standalone = STANDALONE_MARKER.test(prev.text) || STANDALONE_MARKER.test(next.text);
+    if (prevIsFull && !bigGap && !standalone) {
       current.text = `${current.text} ${next.text}`;
       current.right = next.right;
     } else {
