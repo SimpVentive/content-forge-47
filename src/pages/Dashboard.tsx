@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Plus, Search, Trash2, Edit3, Zap, Calendar, BookOpen, BarChart3, HelpCircle, LogOut, Bell, User, Settings, Download } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { Plus, Search, Trash2, Edit3, Zap, Calendar, BookOpen, BarChart3, LogOut, Bell, User, Settings, Download } from "lucide-react";
 import { listCourseDraftsCloudFirst, deleteCourseDraftCloudFirst, type CourseDraft } from "@/lib/courseDrafts";
 import { useAuth } from "@/hooks/useAuth";
-import { HelpModal } from "@/components/HelpModal";
 import { AssetLibraryPanel } from "@/components/AssetLibraryPanel";
 import contentForgeLogo from "@/assets/contentforge-logo.png";
 import { toast } from "sonner";
@@ -11,38 +10,17 @@ import { downloadBlob } from "@/lib/scormExportOrchestrator";
 import { createLearnerScormPackage } from "@/lib/learnerScormPackage";
 import type { RawAgentOutputs } from "@/types/agents";
 
-type SidebarItemId = "courses" | "templates" | "assets" | "analytics" | "help";
+// The sidebar lives in AppShell. This page renders one of three views:
+// "overview" (stats and recent courses), "library" (all courses) or "assets".
+export type DashboardPage = "overview" | "library" | "assets";
 
-const ACTIVE_VIEW_STORAGE_KEY = "contentforge-dashboard-active-view";
-
-const SIDEBAR_ITEMS: Array<{ id: SidebarItemId; label: string; icon: typeof BookOpen }> = [
-  { id: "courses", label: "My Courses", icon: BookOpen },
-  { id: "templates", label: "Templates", icon: BarChart3 },
-  { id: "assets", label: "Asset Library", icon: BookOpen },
-  { id: "analytics", label: "Analytics", icon: BarChart3 },
-  { id: "help", label: "Help", icon: HelpCircle },
-];
-
-const ENABLED_SIDEBAR_IDS = new Set<SidebarItemId>(["courses", "assets", "help"]);
-
-const getInitialDashboardView = (): "courses" | "assets" => {
-  if (typeof window === "undefined") return "courses";
-  return window.localStorage.getItem(ACTIVE_VIEW_STORAGE_KEY) === "assets" ? "assets" : "courses";
-};
-
-export const Dashboard = () => {
+export const Dashboard = ({ page = "overview" }: { page?: DashboardPage }) => {
   const navigate = useNavigate();
   const { profile, user } = useAuth();
   const [courses, setCourses] = useState<CourseDraft[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [activeView, setActiveView] = useState<"courses" | "assets">(getInitialDashboardView);
-  const [showHelpModal, setShowHelpModal] = useState(false);
-
-  useEffect(() => {
-    window.localStorage.setItem(ACTIVE_VIEW_STORAGE_KEY, activeView);
-  }, [activeView]);
 
   useEffect(() => {
     const loadCourses = async () => {
@@ -70,20 +48,6 @@ export const Dashboard = () => {
     const learningType = course.courseParams?.learningType || "static";
     localStorage.setItem("selectedLearningType", learningType);
     navigate("/studio", { state: { courseId: course.id, learningType } });
-  };
-
-  const handleSidebarClick = (itemId: SidebarItemId) => {
-    if (!ENABLED_SIDEBAR_IDS.has(itemId)) return;
-
-    if (itemId === "help") {
-      setShowHelpModal(true);
-    } else if (itemId === "courses") {
-      setActiveView("courses");
-      setActiveTab("dashboard");
-    } else if (itemId === "assets") {
-      setActiveView("assets");
-      setActiveTab("dashboard");
-    }
   };
 
   const handleDeleteCourse = async (courseId: string) => {
@@ -160,61 +124,6 @@ export const Dashboard = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex">
-      {/* Left Sidebar */}
-      <div className="w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col sticky top-0 h-screen max-h-screen">
-        {/* Logo */}
-        <div className="px-6 py-8 border-b border-slate-200">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-teal-500 to-teal-600 rounded-lg flex items-center justify-center">
-              <Zap className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <p className="font-bold text-slate-900">ContentForge</p>
-              <p className="text-xs text-slate-500">Professional Creator</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex-1 min-h-0 overflow-y-auto px-4 py-6 space-y-2">
-          {SIDEBAR_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = item.id === activeView || (item.id === "help" && showHelpModal);
-            const isDisabled = !ENABLED_SIDEBAR_IDS.has(item.id);
-            return (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() => handleSidebarClick(item.id)}
-                disabled={isDisabled}
-                aria-disabled={isDisabled}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all text-sm font-medium ${
-                  isActive
-                    ? "bg-teal-50 text-teal-700 border border-teal-200"
-                    : isDisabled
-                      ? "text-slate-300 cursor-not-allowed opacity-60"
-                      : "text-slate-700 cursor-pointer hover:bg-teal-50 hover:text-teal-700"
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Bottom Actions */}
-        <div className="shrink-0 px-4 py-4 border-t border-slate-200 space-y-2">
-          <button
-            onClick={handleNewCourse}
-            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-teal-600 text-white font-semibold hover:bg-teal-700 transition-all"
-          >
-            <Plus className="w-5 h-5" />
-            New Course
-          </button>
-        </div>
-      </div>
-
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar */}
@@ -284,7 +193,7 @@ export const Dashboard = () => {
 
         {/* Main Area */}
         <div className="flex-1 overflow-auto px-8 py-8">
-          {activeView === "assets" ? (
+          {page === "assets" ? (
             <>
               <h1 className="text-3xl font-bold text-slate-900 mb-2">Asset Library</h1>
               <p className="text-sm text-slate-600 mb-6 max-w-2xl">
@@ -299,9 +208,10 @@ export const Dashboard = () => {
           ) : activeTab === "dashboard" ? (
             <>
               {/* Page Title */}
-              <h1 className="text-3xl font-bold text-slate-900 mb-8">Dashboard</h1>
+              <h1 className="text-3xl font-bold text-slate-900 mb-8">{page === "library" ? "Course library" : "Overview"}</h1>
 
-              {/* Stats Cards */}
+              {/* Stats Cards (overview only) */}
+              {page === "overview" && (
               <div className="grid grid-cols-3 gap-6 mb-10">
                 <div className="bg-white rounded-lg p-6 border border-slate-200 shadow-sm">
                   <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">Total Courses</p>
@@ -316,11 +226,12 @@ export const Dashboard = () => {
                   <p className="text-4xl font-bold text-teal-700">{availableCredits.toLocaleString()} PTS</p>
                 </div>
               </div>
+              )}
 
               {/* Courses Section */}
               <div>
                 <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-2xl font-bold text-slate-900">My Courses</h2>
+                  <h2 className="text-2xl font-bold text-slate-900">{page === "library" ? "All courses" : "Continue where you left off"}</h2>
                   <div className="flex gap-2">
                     <button className="p-2 border border-slate-200 rounded-lg hover:bg-slate-100 transition-all">
                       <BarChart3 className="w-5 h-5 text-slate-600" />
@@ -358,7 +269,7 @@ export const Dashboard = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {filteredCourses.map((course) => (
+                    {(page === "library" ? filteredCourses : filteredCourses.slice(0, 3)).map((course) => (
                       <CourseCard
                         key={course.id}
                         course={course}
@@ -367,6 +278,11 @@ export const Dashboard = () => {
                         onExport={() => handleExportCourse(course)}
                       />
                     ))}
+                  </div>
+                )}
+                {page === "overview" && filteredCourses.length > 3 && (
+                  <div className="mt-6">
+                    <Link to="/library" className="text-sm font-semibold text-blue-700 hover:underline">View all courses →</Link>
                   </div>
                 )}
               </div>
@@ -388,10 +304,6 @@ export const Dashboard = () => {
         <Zap className="w-6 h-6" />
       </button>
 
-      <HelpModal
-        isOpen={showHelpModal}
-        onClose={() => setShowHelpModal(false)}
-      />
     </div>
   );
 };

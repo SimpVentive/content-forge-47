@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Outlet, Route, Routes } from "react-router-dom";
+import { AppShell } from "@/components/layout/AppShell";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -91,13 +92,17 @@ const App = () => (
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/help" element={<PublicRoute><Help /></PublicRoute>} />
                 <Route path="/welcome" element={<Welcome />} />
-                <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-                <Route path="/new-course" element={<ProtectedRoute><TypeSelector /></ProtectedRoute>} />
-                <Route path="/preview/videos" element={<ProtectedRoute><VideoPreviewPage /></ProtectedRoute>} />
-                <Route path="/trainers" element={<ProtectedRoute><TrainerSetupPage /></ProtectedRoute>} />
-                <Route path="/scorm-editor" element={<ProtectedRoute><ScormEditor /></ProtectedRoute>} />
-                <Route path="/studio" element={<ProtectedRoute><Index /></ProtectedRoute>} />
-                <Route path="/forge" element={<ProtectedRoute><Index /></ProtectedRoute>} />
+                <Route element={<ProtectedRoute><AppShell><Outlet /></AppShell></ProtectedRoute>}>
+                  <Route path="/dashboard" element={<Dashboard page="overview" />} />
+                  <Route path="/library" element={<Dashboard page="library" />} />
+                  <Route path="/assets" element={<Dashboard page="assets" />} />
+                  <Route path="/new-course" element={<TypeSelector />} />
+                  <Route path="/preview/videos" element={<VideoPreviewPage />} />
+                  <Route path="/trainers" element={<TrainerSetupPage />} />
+                  <Route path="/scorm-editor" element={<ScormEditor />} />
+                  <Route path="/studio" element={<Index />} />
+                  <Route path="/forge" element={<Index />} />
+                </Route>
                 <Route path="/admin" element={<AdminRoute><AdminShell /></AdminRoute>}>
                   <Route index element={<AdminDashboard />} />
                   <Route path="users" element={<AdminUsers />} />
