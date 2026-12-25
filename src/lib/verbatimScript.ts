@@ -19,6 +19,8 @@ export const SLIDE_HEADING = /^\s*slide\s+(\d+)\s*(?:[·.:–—-]\s*(.*))?$/i;
 export const DOCUMENT_HEADING = /^\s*#{1,3}\s+(.+?)\s*$/;
 export const PICTURE_MARKER = /^\s*\[PICTURE (\d+)\]\s*$/;
 export const CHAPTER_MARKER = /^\s*\[CHAPTER\]\s*(.*)$/;
+/** "[PAUSE 10s]": the learner must wait this many seconds after the screen's narration before Next is allowed. */
+export const PAUSE_MARKER = /^\s*\[\s*pause\s+(\d+)\s*(?:s|sec|secs|seconds?)?\s*\]\s*$/i;
 
 // A speaker label needs a colon, or a dash with spaces around it, so "Man-made" is not read as a label.
 const NARRATOR_LABEL = /^\s*(\[?)\s*(narrator|lady|man|woman|host|presenter|speaker)\s*(?::|\s[-–—]\s)[\s:]*/i;
@@ -97,6 +99,11 @@ export function prepareVerbatimScript(source: string, pictures: PictureAnchor[] 
     // The title page above the first slide is not one of the document's slides, so it is not shown or read out.
     if (pagination === "slides" && !kept.includes("[NEW SLIDE]")) return;
     if (ON_SCREEN_NOTE.test(rawLine) || VOICE_OVER_NOTE.test(rawLine) || IMAGE_PLACEHOLDER.test(rawLine)) return;
+    const pause = rawLine.match(PAUSE_MARKER);
+    if (pause) {
+      kept.push(`[PAUSE ${Number(pause[1])}s]`);
+      return;
+    }
     const label = rawLine.match(NARRATOR_LABEL);
     if (!label && BRACKETED_ONLY.test(rawLine)) return;
     let line = rawLine;

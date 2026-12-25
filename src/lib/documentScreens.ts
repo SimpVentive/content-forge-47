@@ -4,7 +4,7 @@
 // A section with more than one picture continues on a new screen at each further picture, so every
 // picture stays next to the text that follows it in the document.
 
-import { CHAPTER_MARKER, DOCUMENT_HEADING, PICTURE_MARKER, withoutProductionNotes } from "@/lib/verbatimScript";
+import { CHAPTER_MARKER, DOCUMENT_HEADING, PAUSE_MARKER, PICTURE_MARKER, withoutProductionNotes } from "@/lib/verbatimScript";
 
 const NEW_SLIDE = /^\s*\[NEW SLIDE\]\s*$/i;
 
@@ -27,6 +27,8 @@ export interface DocumentScreen {
   paragraphs: string[];
   /** Index into the document's pictures, or null when the screen has no picture. */
   pictureIndex: number | null;
+  /** "[PAUSE 10s]" in the document: seconds the learner waits after this screen's narration, or null. */
+  pauseSeconds: number | null;
   partIndex: number;
   partCount: number;
 }
@@ -42,6 +44,7 @@ export interface DocumentScreenOptions {
 interface Part {
   paragraphs: string[];
   pictureIndex: number | null;
+  pauseSeconds?: number | null;
 }
 
 interface Section {
@@ -87,6 +90,14 @@ export function parseDocumentScreens(script: string, options: DocumentScreenOpti
       else current.parts.push({ paragraphs: [], pictureIndex: Number(picture[1]) - 1 });
       continue;
     }
+    const pause = line.match(PAUSE_MARKER);
+    if (pause) {
+      // The pause belongs to the screen before it. A new screen starts after it, so the text that follows is its own screen.
+      const before = [...current.parts].reverse().find((p) => p.paragraphs.length > 0 || p.pictureIndex !== null) ?? current.parts[current.parts.length - 1];
+      before.pauseSeconds = Number(pause[1]);
+      current.parts.push({ paragraphs: [], pictureIndex: null });
+      continue;
+    }
     const heading = line.match(DOCUMENT_HEADING);
     const last = current.parts[current.parts.length - 1];
     if (heading && current.fromMarker && !current.heading && current.parts.length === 1 && last.paragraphs.length === 0) {
@@ -118,11 +129,11 @@ export function parseDocumentScreens(script: string, options: DocumentScreenOpti
         continue;
       }
       chunks.forEach((chunk, ci) => {
-        pieces.push({ paragraphs: chunk.split(/\n\n+/).map((p) => p.trim()).filter(Boolean), pictureIndex: ci === 0 ? part.pictureIndex : null });
+        pieces.push({ paragraphs: chunk.split(/\n\n+/).map((p) => p.trim()).filter(Boolean), pictureIndex: ci === 0 ? part.pictureIndex : null, pauseSeconds: ci === chunks.length - 1 ? part.pauseSeconds ?? null : null });
       });
     }
     pieces.forEach((piece, partIndex) => {
-      screens.push({ sectionIndex, heading: s.heading, chapter: s.chapter, paragraphs: piece.paragraphs, pictureIndex: piece.pictureIndex, partIndex, partCount: pieces.length });
+      screens.push({ sectionIndex, heading: s.heading, chapter: s.chapter, paragraphs: piece.paragraphs, pictureIndex: piece.pictureIndex, pauseSeconds: piece.pauseSeconds ?? null, partIndex, partCount: pieces.length });
     });
     sectionIndex++;
   }

@@ -277,6 +277,8 @@ interface Slide {
   verbatim?: boolean;
   /** The document chapter this screen sits under (verbatim screens only). */
   chapter?: string;
+  /** "[PAUSE 10s]" in the document: Next stays locked this many seconds after the screen's narration (verbatim screens only). */
+  pauseSeconds?: number;
   type: SlideType;
   moduleIndex: number;
   moduleTitle: string;
@@ -693,6 +695,7 @@ function buildSlidesFromOutputs(rawOutputs: RawAgentOutputs, insertedVideos: Ins
         slideHeading: screen.heading || undefined,
         verbatim: true,
         chapter: screen.chapter || undefined,
+        pauseSeconds: screen.pauseSeconds ?? undefined,
         ...(picture?.dataUrl ? { visualImageDataUrl: picture.dataUrl, visualApproved: true, visualImageFromUpload: true } : {}),
       } as Slide);
       if (quizPlacement !== "each" || screens[si + 1]?.sectionIndex === screen.sectionIndex) return;
@@ -1553,6 +1556,22 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     [rawOutputs, localVideos, courseDuration, slideRules.maxLines, assessmentIntensity]
   );
   const [currentSlide, setCurrentSlide] = useState(0);
+  // "[PAUSE 10s]" in the document: Next stays locked from the end of the screen's narration for that many seconds.
+  const [pauseSlide, setPauseSlide] = useState(-1);
+  const [pauseEndsAt, setPauseEndsAt] = useState(0);
+  const [pauseNow, setPauseNow] = useState(() => Date.now());
+  const slidesRef = useRef(slides);
+  slidesRef.current = slides;
+  const pauseFallbackRef = useRef<number | undefined>(undefined);
+  const markNarrationDone = useCallback((index: number) => {
+    if (pauseFallbackRef.current !== undefined) { window.clearTimeout(pauseFallbackRef.current); pauseFallbackRef.current = undefined; }
+    const seconds = slidesRef.current[index]?.pauseSeconds ?? 0;
+    if (!seconds) return;
+    const now = Date.now();
+    setPauseSlide(index);
+    setPauseNow(now);
+    setPauseEndsAt(now + seconds * 1000);
+  }, []);
   const [visited, setVisited] = useState<Set<number>>(new Set());
   const [assessmentAnswers, setAssessmentAnswers] = useState<Record<number, { selected?: number; pairs?: Record<number, number>; texts?: string[]; submitted: boolean; revealed?: boolean }>>({});
   const [score, setScore] = useState({ correct: 0, total: 0 });
@@ -2075,13 +2094,14 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
       setHighlightWordIdx(-1);
       setHighlightSentenceIdx(-1);
       stopLipSync();
+      markNarrationDone(activeSlideRef.current);
     };
     audio.onpause = () => {
       setIsPlaying(false);
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       stopLipSync();
     };
-  }, [currentSlide, muted, startLipSync, startWordHighlight, stopLipSync]);
+  }, [currentSlide, muted, startLipSync, startWordHighlight, stopLipSync, markNarrationDone]);
 
   // Browser speech fallback: keeps narration + sentence highlight working when the TTS service fails
   const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
@@ -2104,13 +2124,13 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
         setIsPlaying(true);
         setHighlightSentenceIdx(Math.min(i, Math.max(0, narrationSentences.length - 1)));
       };
-      utterance.onend = () => { if (i === chunks.length - 1) { setIsPlaying(false); setHighlightSentenceIdx(-1); setHighlightWordIdx(-1); } };
+      utterance.onend = () => { if (i === chunks.length - 1) { setIsPlaying(false); setHighlightSentenceIdx(-1); setHighlightWordIdx(-1); markNarrationDone(startSlide); } };
       utterance.onerror = () => { setIsPlaying(false); setHighlightSentenceIdx(-1); };
       speechUtteranceRef.current = utterance;
       window.speechSynthesis.speak(utterance);
     });
     return true;
-  }, [narrationSentences]);
+  }, [narrationSentences, markNarrationDone]);
 
   // Fetch and play TTS on demand (user gesture)
   const narrationRequestSlideRef = useRef<number | null>(null);
@@ -2319,8 +2339,33 @@ export const LearnerPreview: React.FC<LearnerPreviewProps> = ({ courseTitle, com
     return !ans?.submitted;
   }, [slides, assessmentAnswers]);
 
+  const pauseSeconds = slides[currentSlide]?.pauseSeconds ?? 0;
+  const pauseLocked = pauseSeconds > 0 && !(pauseSlide === currentSlide && pauseNow >= pauseEndsAt);
+  const pauseLockedRef = useRef(false);
+  pauseLockedRef.current = pauseLocked;
+
+  // While the pause runs, the countdown updates four times a second.
+  useEffect(() => {
+    if (!pauseLocked) return;
+    const id = window.setInterval(() => setPauseNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [pauseLocked]);
+
+  // If the narration never reports its end (no audio, or the voice fails), the pause still starts after the estimated reading time.
+  useEffect(() => {
+    const slide = slides[currentSlide];
+    if (!slide?.pauseSeconds) return;
+    const words = buildSlideNarration(slide).split(/\s+/).filter(Boolean).length;
+    const waitMs = Math.ceil((words / 150) * 60000) + 15000;
+    pauseFallbackRef.current = window.setTimeout(() => markNarrationDone(currentSlide), waitMs);
+    return () => {
+      if (pauseFallbackRef.current !== undefined) { window.clearTimeout(pauseFallbackRef.current); pauseFallbackRef.current = undefined; }
+    };
+  }, [currentSlide, slides, markNarrationDone]);
+
   const goNext = useCallback(() => {
     if (isAssessmentLocked(currentSlide)) return;
+    if (pauseLockedRef.current) return;
     if (currentSlide < totalSlides - 1) {
       navigateToSlide(currentSlide + 1);
     }
@@ -4734,6 +4779,11 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
 
 
 
+                {pauseLocked ? (
+                  <span data-testid="pause-countdown" className="mr-3 text-[14px] font-semibold text-[#1d4f93]">
+                    {pauseSlide === currentSlide ? `Take a moment… ${Math.max(1, Math.ceil((pauseEndsAt - pauseNow) / 1000))} s` : "Take a moment…"}
+                  </span>
+                ) : null}
                 {/* A course whose last screen is not a summary is completed from here. */}
                 {currentSlide === totalSlides - 1 && totalSlides > 1 && slides[currentSlide]?.type !== "summary" && !isAssessmentLocked(currentSlide) ? (
                 <button
@@ -4748,8 +4798,8 @@ photoSprites={customTrainerInfo?.photoSprites ?? undefined}
                 ) : (
                 <button
                   onClick={goNext}
-                  disabled={currentSlide === totalSlides - 1 || isAssessmentLocked(currentSlide)}
-                  title={isAssessmentLocked(currentSlide) ? "Answer the question to continue" : undefined}
+                  disabled={currentSlide === totalSlides - 1 || isAssessmentLocked(currentSlide) || pauseLocked}
+                  title={isAssessmentLocked(currentSlide) ? "Answer the question to continue" : pauseLocked ? "Take a moment first" : undefined}
                   className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#1d4f93] px-6 text-[14px] font-semibold text-white transition-all hover:bg-[#173f78] disabled:opacity-40 disabled:cursor-not-allowed"
                   type="button"
                 >

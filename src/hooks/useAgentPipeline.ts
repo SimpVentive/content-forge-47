@@ -8,6 +8,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { generateHeyGenVideo, pollForVideoCompletion, type GeneratedVideo } from "@/lib/heygenService";
 import { acceptScriptRewrite, stripAiPlaceholders } from "@/lib/textCleaningUtility";
 import { convertPngToJpeg, isPngImage } from "@/lib/imageConverter";
+import { isDocumentPlaceholderOnly } from "@/lib/documentPlaceholder";
+import { toast } from "sonner";
 
 const IMAGE_PROVIDERS: Record<string, { label: string; costUsd: number }> = {
   openai: { label: "OpenAI gpt-image-1", costUsd: 0.042 },
@@ -886,6 +888,11 @@ export function useAgentPipeline() {
   };
 
   const runPipelineBody = useCallback(async (courseTitle: string, inputText: string, toggles: Record<string, boolean>, params?: { level?: string; language?: string; textLanguage?: string; narratorLanguage?: string; voiceAccent?: string; duration?: string; assessmentRequired?: boolean; assessmentTypes?: ("mcq" | "match-the-following" | "true-false" | "scenario" | "fill-blanks")[]; assessmentIntensity?: AssessmentIntensity; slideLayout?: SlideLayoutParams; maxYoutubeVideos?: number; learningMode?: VideoMode; videoSettings?: { selectedAvatar: string; videoQuality: string; backgroundStyle: string }; imageCount?: 1 | 2 | 3 | 4 | 5; imageNarrativeSceneCount?: number; imageStyleVariant?: string; imageAspectRatio?: string; characterEthnicity?: string; avatarTrainerId?: string; flipbookDisplayStyle?: "page-flip" | "smooth-slide" | "step-reveal"; imageOutputFormat?: "interactive-html" | "video" | "pdf"; flipbookVoiceoverEnabled?: boolean; flipbookNarrationLanguage?: string; showAvatarNarrator?: boolean; infographicsEnabled?: boolean; voiceoverPace?: "slow" | "normal" | "fast"; contentType?: "learning-course" | "work-instruction"; titleSpans?: any[]; companyLogo?: string | null; keepContent?: boolean; useDocumentImages?: boolean; useAiImages?: boolean; documentImages?: { name: string; mimeType: string; dataUrl: string; sectionNumber?: number | null; sectionTitle?: string; line?: number; position?: "before" | "in" }[] }, selectedAssets?: SelectedAsset[], courseId?: string, userId?: string) => {
+    // A failed or unfinished document upload leaves only a placeholder. Stop before any agent runs.
+    if (isDocumentPlaceholderOnly(inputText)) {
+      toast.error("The uploaded document could not be read, so nothing was generated. Re-upload it or paste its text.");
+      return;
+    }
     cancelledRef.current = false;
     setIsRunning(true);
     setAgentStatuses(initialStatuses());
@@ -982,6 +989,9 @@ export function useAgentPipeline() {
 
     let researchResult = "";
     let archResult = "";
+    // "Use uploaded document without change": the document is the course. Research, Architect, Animation, YouTube and Compliance
+    // would only add or reshape content, so they are skipped. The Architect step is replaced by its built-in outline (no AI call).
+    const documentUnchanged = Boolean(params?.keepContent) && inputText.trim().length > 0;
     let writerResult = "";
     let visualResult = "";
     // The visual output with its pictures. Agent prompts get visualResult, which has no picture bytes.
@@ -996,7 +1006,7 @@ export function useAgentPipeline() {
     try {
       // ──── AGENT 1: Research ────
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
-      if (toggles["research"] !== false) {
+      if (toggles["research"] !== false && !documentUnchanged) {
         setStatus("research", "running");
         addLog("Research Agent: Starting web + document analysis...");
         try {
@@ -1057,7 +1067,7 @@ Target duration: ${params?.duration || "15min"}. Approximate narration budget: $
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 2: Content Architect ────
-      if (toggles["architect"] !== false) {
+      if (toggles["architect"] !== false && !documentUnchanged) {
         setStatus("architect", "running");
         addLog("Content Architect: Receiving research output...");
         try {
@@ -1105,6 +1115,11 @@ Do NOT create modules or topics based on production notes. All modules/topics mu
         addLog("Content Architect: Complete. Modules structured.");
       } else {
         setStatus("architect", "idle");
+        if (documentUnchanged) {
+          archResult = buildArchitectFallback(courseTitle, inputText, durationMinutes, targetNarrationWords);
+          setRawOutputs((prev) => ({ ...prev, architect: archResult }));
+          addLog("Content Architect: Skipped, the uploaded document sets the structure. Its title and module names are used as they are.");
+        }
       }
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
@@ -1839,7 +1854,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 5: Animation ────
-      if (toggles["animation"] !== false) {
+      if (toggles["animation"] !== false && !documentUnchanged) {
         setStatus("animation", "running");
         addLog("Animation Agent: Writing interaction notes...");
         const modeInstructions = getAgentModeInstructions("animation", learningMode);
@@ -1868,7 +1883,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 5b: YouTube ────
-      if (toggles["youtube"] !== false) {
+      if (toggles["youtube"] !== false && !documentUnchanged) {
         setStatus("youtube", "running");
         // Extract module titles from architect output
         let moduleNames: string[] = [];
@@ -1929,7 +1944,7 @@ ZERO-REPETITION RULE — ABSOLUTE:
 
       if (isCancelled()) { addLog("Orchestrator: Pipeline stopped."); setIsRunning(false); return; }
       // ──── AGENT 6: Compliance ────
-      if (toggles["compliance"] !== false) {
+      if (toggles["compliance"] !== false && !documentUnchanged) {
         setStatus("compliance", "running");
         addLog("Compliance Agent: Auditing content for accessibility and policy...");
         const modeInstructions = getAgentModeInstructions("compliance", learningMode);

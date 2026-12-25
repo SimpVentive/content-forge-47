@@ -22,9 +22,9 @@ export type CustomTrainer = {
   voice_id: string | null;
   voice_status: CustomTrainerStatus;
   voice_error: string | null;
-  /** Option 1: one photo and video. Option 2: five photos, animated by ContentForge. */
+  /** Option 1: one photo and video. Option 2: mouth and eye shapes made by ContentForge from one photo. */
   animation_mode?: "video" | "photos";
-  /** Option 2: the saved photo paths by slot (closed, eh, ah, blink, oo). */
+  /** Option 2: the saved photo paths by slot. The one-photo flow saves closed, eh, ah and blink; "oo" is not made yet. */
   photo_set?: Record<string, string> | null;
   /** Set for a team trainer. Team trainers need consent and base clips before a course can use them. */
   team_id?: string | null;
