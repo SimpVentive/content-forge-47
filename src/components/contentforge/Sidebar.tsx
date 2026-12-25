@@ -212,6 +212,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             if (words >= Math.max(30, local.pages * 5)) {
               extractedText = local.text;
               setInputText(extractedText);
+              setDocumentImages?.(local.images);
               throw { __done: true };
             }
           } catch (e) {
