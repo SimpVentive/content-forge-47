@@ -28,6 +28,8 @@ const BRACKETED_ONLY = /^\s*\[[^\]]*\]\s*$/;
 const ON_SCREEN_NOTE = /^\s*\(?\s*on[- ]screen\b[^\n]*not spoken[^\n]*$/i;
 const VOICE_OVER_NOTE = /^\s*\(?\s*voice[- ]?over note\b/i;
 const IMAGE_PLACEHOLDER = /^\s*\[?\s*IMAGE PLACEHOLDER\b/i;
+// Directions to the designer, such as "Figure / sample: Show five bars" or "Build note: ...". Learners never hear them.
+const PRODUCTION_DIRECTION = /^\s*(figure\s*\/\s*sample|figure\s*:|build note\b|visual\s*:|image\s*:|graphic\s*:|designer note\b)/i;
 
 // A note to the production team in brackets: it names a production task, or is written mostly in capitals.
 const BRACKETED_NOTE = /\s*[(\[]([^()\[\]]*)[)\]]/g;
@@ -98,7 +100,7 @@ export function prepareVerbatimScript(source: string, pictures: PictureAnchor[] 
     markers(i, "in");
     // The title page above the first slide is not one of the document's slides, so it is not shown or read out.
     if (pagination === "slides" && !kept.includes("[NEW SLIDE]")) return;
-    if (ON_SCREEN_NOTE.test(rawLine) || VOICE_OVER_NOTE.test(rawLine) || IMAGE_PLACEHOLDER.test(rawLine)) return;
+    if (ON_SCREEN_NOTE.test(rawLine) || VOICE_OVER_NOTE.test(rawLine) || IMAGE_PLACEHOLDER.test(rawLine) || PRODUCTION_DIRECTION.test(rawLine)) return;
     const pause = rawLine.match(PAUSE_MARKER);
     if (pause) {
       kept.push(`[PAUSE ${Number(pause[1])}s]`);
