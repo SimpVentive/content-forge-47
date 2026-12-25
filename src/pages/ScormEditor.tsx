@@ -7,7 +7,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { canEditScormPackages, fetchTeamRole } from "@/lib/scormEditAccess";
 import { readContentForgePackage, type ImportedCourse } from "@/lib/scormImport";
 import { deleteScreen, insertTextScreenAfter, removeScreenImage, setScreenImage, setScreenText, type EditableSlide } from "@/lib/slideEdits";
-import { createDraftId, saveCourseDraftCloudFirst } from "@/lib/courseDrafts";
+import { createDraftId, listCourseDraftsCloudFirst, saveCourseDraftCloudFirst, type CourseDraft } from "@/lib/courseDrafts";
+import { draftHasContent, draftToImportedCourse } from "@/lib/scormDraftSource";
 import { downloadBlob } from "@/lib/scormExportOrchestrator";
 import { buildSlides } from "@/components/contentforge/LearnerPreview";
 import type { PortableLearnerProps } from "@/lib/learnerScormPackage";
@@ -29,6 +30,16 @@ const ScormEditor = () => {
   const [slides, setSlides] = useState<EditableSlide[]>([]);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [drafts, setDrafts] = useState<CourseDraft[] | null>(null);
+
+  // Saved courses (generated or saved from this editor) that the user can open here.
+  const loadDrafts = () => {
+    listCourseDraftsCloudFirst()
+      .then((list) => setDrafts(list.filter(draftHasContent)))
+      .catch(() => setDrafts([]));
+  };
+
+  useEffect(() => { loadDrafts(); }, []);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -57,15 +68,26 @@ const ScormEditor = () => {
     );
   }
 
+  const showCourse = (imported: ImportedCourse) => {
+    const built = buildSlides(imported.props.rawOutputs, imported.props.insertedVideos ?? [], imported.props.courseDuration, imported.props.slideLayout?.maxLines, imported.props.assessmentIntensity);
+    setCourse(imported);
+    setSlides(built.slides as EditableSlide[]);
+    setDirty(false);
+    toast.success(`Loaded "${imported.courseTitle}" (${built.slides.length} screens).`);
+  };
+
+  const openDraft = (draft: CourseDraft) => {
+    try {
+      showCourse(draftToImportedCourse(draft));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "This course could not be opened.");
+    }
+  };
+
   const loadPackage = async (file: File) => {
     setBusy(true);
     try {
-      const imported = await readContentForgePackage(file);
-      const built = buildSlides(imported.props.rawOutputs, imported.props.insertedVideos ?? [], imported.props.courseDuration, imported.props.slideLayout?.maxLines, imported.props.assessmentIntensity);
-      setCourse(imported);
-      setSlides(built.slides as EditableSlide[]);
-      setDirty(false);
-      toast.success(`Loaded "${imported.courseTitle}" (${built.slides.length} screens).`);
+      showCourse(await readContentForgePackage(file));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "This package could not be read.");
     } finally {
@@ -110,6 +132,7 @@ const ScormEditor = () => {
         ownerUserId: user.id,
       });
       setDirty(false);
+      loadDrafts();
       toast.success("Saved to My Courses.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "The course could not be saved.");
@@ -143,7 +166,7 @@ const ScormEditor = () => {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Edit SCORM</h1>
-          <p className="text-sm text-slate-600">Upload a ContentForge SCORM package (.zip), change its screens, then save or download it.</p>
+          <p className="text-sm text-slate-600">Open one of your courses, or upload a ContentForge SCORM package (.zip). Change its screens, then save or download it.</p>
         </div>
         <label className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">
           Upload package (.zip)
@@ -157,7 +180,26 @@ const ScormEditor = () => {
         </label>
       </header>
 
-      {!course && <p className="text-sm text-slate-500">No package loaded yet.</p>}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Your courses</h2>
+        {drafts === null && <p className="text-sm text-slate-500">Loading your courses…</p>}
+        {drafts !== null && drafts.length === 0 && <p className="text-sm text-slate-500">No saved courses yet. Generate a course, or upload a package.</p>}
+        {drafts !== null && drafts.length > 0 && (
+          <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+            {drafts.map((draft) => (
+              <li key={draft.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div>
+                  <div className="text-sm font-medium text-slate-900">{draft.title || "Untitled course"}</div>
+                  <div className="text-xs text-slate-500">Saved {new Date(draft.savedAt).toLocaleString()}</div>
+                </div>
+                <button className="rounded-lg border px-3 py-1.5 text-sm" disabled={busy} onClick={() => openDraft(draft)}>Open in editor</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {!course && <p className="text-sm text-slate-500">No course open yet.</p>}
 
       {course && (
         <>
